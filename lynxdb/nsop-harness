@@ -13,7 +13,10 @@ layer over the scripts that ../lib/benchmark-common.sh calls:
 4. runs each query three times: the first after ./stop, dropping the page
    cache and ./start (cold), the other two right after (hot), timed by
    ./query as the round trip of the HTTP request, and checks the answer
-   against answers/<scale>.json when there is one;
+   against answers/<scale>.json when there is one. An attempt that fails is
+   null; when the server has exited, the query gets the reason, its other
+   attempts are failed too, as the driver records them, and the next query
+   starts the server again;
 5. rewrites NSOP_OUT/result.json after the load and after every query, and
    stops the server it started.
 
@@ -109,6 +112,47 @@ def download(hits_dir, n):
     say("downloading %d files into %s" % (len(missing), hits_dir))
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(fetch, missing))
+
+
+def server_pid():
+    try:
+        with open("server.pid") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def why_exited(pid):
+    """Why the server of pid is gone, from the kernel's log or its own.
+
+    ./start leaves the server to init, so its exit status is not known here.
+    """
+    for cmd in (["dmesg"], ["journalctl", "-k", "-q", "--no-pager"]):
+        try:
+            out = run(cmd, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for line in reversed(out.stdout.splitlines()):
+            if re.search(r"Killed process %d\b|oom-kill:.*\bpid=%d\b" % (pid, pid), line):
+                return "the server (pid %d) was killed by the kernel for running out of memory: %s" % (
+                    pid, line.strip())
+    try:
+        with open("server.log", errors="replace") as f:
+            lines = [l.strip() for l in f.readlines()[-20:] if l.strip()]
+    except OSError:
+        lines = []
+    return "the server (pid %d) exited during the query%s" % (
+        pid, "; its log ends: %s" % lines[-1][:300] if lines else "")
 
 
 def drop_caches(result):
@@ -226,20 +270,29 @@ def main():
         for key in keys:
             text = texts[int(key[1:]) - 1]
             restart(result)
-            times, error, answer = [], None, None
+            pid = server_pid()
+            times, errors, answer, exited = [], [], None, None
             for _ in range(TRIES):
+                if exited:
+                    # As ../lib/benchmark-common.sh: the attempts after the
+                    # server exited fail, and the next query restarts it.
+                    times.append(None)
+                    continue
                 seconds, got = query(text)
                 times.append(seconds)
-                if seconds is None:
-                    error = got
-                else:
+                if seconds is not None:
                     answer = got
+                elif pid and not alive(pid):
+                    exited = why_exited(pid)
+                    errors.append(exited)
+                else:
+                    errors.append(got)
             entry = {"key": key, "cold": times[:1], "hot": times[1:]}
             summary = "%s: cold %s, hot %s" % (key, *[" ".join("%.3f" % t if t is not None else "null" for t in ts)
                                                      for ts in (times[:1], times[1:])])
             if answer is None:
-                entry["error"] = error
-                summary += ", error: %s" % error
+                entry["error"] = exited or errors[0]
+                summary += ", error: %s" % entry["error"]
             else:
                 spec = reference.get(key)
                 got = answers.rows_of(answer, spec["columns"] if spec else [])
@@ -249,8 +302,10 @@ def main():
                     problem = answers.check(spec["groups"], got, spec["kinds"], spec["key"], spec["width"])
                     entry["answer"]["check"] = "mismatch" if problem else "match"
                     summary += ", mismatch: %s" % problem if problem else ", match"
-                if error:
-                    summary += " (an attempt failed: %s)" % error
+                if errors:
+                    failed = "%s: %d of %d attempts failed: %s" % (key, times.count(None), TRIES, exited or errors[0])
+                    result.notes.append(failed)
+                    summary += " (%s)" % failed
             result.doc["queries"].append(entry)
             result.write()
             say(summary)
