@@ -1,4 +1,11 @@
 {
-  "time_fields": ["EventTime"],
-  "sort_key": ["CounterID", "EventDate", "UserID"]
+  "time_fields": [
+    "EventTime"
+  ],
+  "sort_key": [
+    "CounterID",
+    "EventDate",
+    "UserID"
+  ],
+  "partition": "366d"
 }
