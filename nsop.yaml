@@ -1,0 +1,166 @@
+# The suite of ClickBench for nsop: LynxDB, whose entry is lynxdb/, against
+# the published results of the other systems. lynxdb/README.md describes the
+# entry, its settings and its test; docs/suites.md in github.com/lynxbase/nsop
+# describes every key.
+
+schema: 1
+
+system:
+  key: lynxdb
+  name: LynxDB
+  language: PPL
+  tags: [Go, column-oriented]
+
+suites:
+  - key: clickbench
+    title: ClickBench
+    dataset: web analytics hits
+    methodology: https://github.com/ClickHouse/ClickBench
+    dir: lynxdb
+    command: [./nsop-harness]
+    timeout: 12h
+    default-scale: 100m
+    settings: "default, but: retention 0s, ingest.max_body_size 1gb, query.sync_timeout 1h; index sorted by CounterID, EventDate, UserID and EventTime in one partition; Parquet over HTTP"
+
+    # 1m is the first of the 100 Parquet files, for tests.
+    scales:
+      - { key: 1m, rows: 1000000 }
+      - { key: 100m, rows: 99997497 }
+
+    # The lines of queries/lynxdb.ppl and queries/clickhouse.sql, in order.
+    queries:
+      - key: q1
+        title: Rows
+        kind: aggregation query
+      - key: q2
+        title: Rows with an ad engine
+        kind: aggregation query
+      - key: q3
+        title: Sum, count and average over all rows
+        kind: aggregation query
+      - key: q4
+        title: Average user ID
+        kind: aggregation query
+      - key: q5
+        title: Distinct users
+        kind: aggregation query
+      - key: q6
+        title: Distinct search phrases
+        kind: aggregation query
+      - key: q7
+        title: First and last event date
+        kind: aggregation query
+      - key: q8
+        title: Rows by ad engine
+        kind: group-by query
+      - key: q9
+        title: Regions by distinct users
+        kind: top-n query
+      - key: q10
+        title: Regions by rows, with sums, averages and distinct users
+        kind: top-n query
+      - key: q11
+        title: Phone models by distinct users
+        kind: top-n query
+      - key: q12
+        title: Phones and models by distinct users
+        kind: top-n query
+      - key: q13
+        title: Search phrases by rows
+        kind: top-n query
+      - key: q14
+        title: Search phrases by distinct users
+        kind: top-n query
+      - key: q15
+        title: Search engines and phrases by rows
+        kind: top-n query
+      - key: q16
+        title: Users by rows
+        kind: top-n query
+      - key: q17
+        title: Users and search phrases by rows
+        kind: top-n query
+      - key: q18
+        title: Users and search phrases, any ten
+        kind: group-by query
+      - key: q19
+        title: Users, minutes and search phrases by rows
+        kind: top-n query
+      - key: q20
+        title: Rows of one user
+        kind: point query
+      - key: q21
+        title: URLs containing google
+        kind: filter query
+      - key: q22
+        title: Search phrases of URLs containing google
+        kind: top-n query
+      - key: q23
+        title: Search phrases of Google titles outside google domains
+        kind: top-n query
+      - key: q24
+        title: First rows with google in the URL
+        kind: sort query
+      - key: q25
+        title: First search phrases by time
+        kind: sort query
+      - key: q26
+        title: First search phrases in order
+        kind: sort query
+      - key: q27
+        title: First search phrases by time and phrase
+        kind: sort query
+      - key: q28
+        title: Counters by average URL length
+        kind: string query
+      - key: q29
+        title: Referer domains by average referer length
+        kind: string query
+      - key: q30
+        title: Ninety sums of a column
+        kind: aggregation query
+      - key: q31
+        title: Search engines and client IPs by rows
+        kind: top-n query
+      - key: q32
+        title: Watch IDs and client IPs of searches by rows
+        kind: top-n query
+      - key: q33
+        title: Watch IDs and client IPs by rows
+        kind: top-n query
+      - key: q34
+        title: URLs by rows
+        kind: top-n query
+      - key: q35
+        title: URLs and a constant by rows
+        kind: top-n query
+      - key: q36
+        title: Client IPs and expressions of them by rows
+        kind: top-n query
+      - key: q37
+        title: Pages of one counter in a month
+        kind: top-n query
+      - key: q38
+        title: Titles of one counter in a month
+        kind: top-n query
+      - key: q39
+        title: Links of one counter, rows 1001 to 1010
+        kind: top-n query
+      - key: q40
+        title: Traffic sources of one counter, rows 1001 to 1010
+        kind: top-n query
+      - key: q41
+        title: URL hashes from one referer, rows 101 to 110
+        kind: top-n query
+      - key: q42
+        title: Window sizes of one URL, rows 10001 to 10010
+        kind: top-n query
+      - key: q43
+        title: Page views by minute, rows 1001 to 1010
+        kind: time-series query
+
+    systems:
+      - key: clickhouse
+        name: ClickHouse
+        language: SQL
+        source: https://github.com/ClickHouse/ClickBench/blob/main/clickhouse/queries.sql
