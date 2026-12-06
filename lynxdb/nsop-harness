@@ -52,7 +52,7 @@ def stop_on(signum, _frame):
 
 
 def say(msg):
-    print("harness " + msg, flush=True)
+    print(msg, flush=True)
 
 
 def refuse(msg):
