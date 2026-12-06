@@ -21,9 +21,10 @@ layer over the scripts that ../lib/benchmark-common.sh calls:
    stops the server it started.
 
 It exits 2 for a scale or query it does not know and for a binary that does
-not name its version, and 1 when the load fails. On SIGTERM or SIGINT it stops
-the server, leaves the result.json of the queries measured so far and exits
-143 or 130.
+not name its version, and 1 when the load fails or
+NSOP_TIMEOUT has passed before a query. On SIGTERM or SIGINT it stops the
+server, leaves the result.json of the queries measured so far and exits 143
+or 130.
 """
 
 import concurrent.futures
@@ -217,6 +218,11 @@ def main():
         with open("answers/%s.json" % scale) as f:
             reference = json.load(f)["queries"]
     result = Result(os.path.join(os.environ["NSOP_OUT"], "result.json"))
+    deadline = None
+    if os.environ.get("NSOP_TIMEOUT"):
+        deadline = time.time() + float(os.environ["NSOP_TIMEOUT"])
+        say("deadline %s, NSOP_TIMEOUT %s s from now" % (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline)), os.environ["NSOP_TIMEOUT"]))
 
     signal.signal(signal.SIGTERM, stop_on)
     signal.signal(signal.SIGINT, stop_on)
@@ -268,6 +274,10 @@ def main():
         result.write()
 
         for key in keys:
+            if deadline is not None and time.time() >= deadline:
+                result.doc["failure"] = "NSOP_TIMEOUT of %s s passed before %s" % (os.environ["NSOP_TIMEOUT"], key)
+                print("harness: " + result.doc["failure"], file=sys.stderr, flush=True)
+                return 1
             text = texts[int(key[1:]) - 1]
             restart(result)
             pid = server_pid()
