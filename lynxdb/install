@@ -10,9 +10,12 @@ set -e -o pipefail
 : "${LYNXDB_REF:=v26.12.2.9-stable}"
 : "${GO_VERSION:=1.27.4}"
 
-# The scripts read the HTTP API's answers with jq.
+# The scripts read the HTTP API's answers with jq. Root, as on a machine run
+# through SSM, needs no sudo.
 if ! command -v jq >/dev/null 2>&1; then
-    sudo apt-get install -y jq
+    sudo=$([ "$(id -u)" = 0 ] || echo sudo)
+    ${sudo} apt-get update -y
+    ${sudo} apt-get install -y jq
 fi
 
 if [ -x ./lynxdb ]; then

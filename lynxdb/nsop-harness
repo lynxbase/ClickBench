@@ -196,10 +196,18 @@ def drop_caches(result):
     """Drops the page cache on Linux; elsewhere says that it cannot, once."""
     if platform.system() == "Linux":
         run(["sync"])
-        out = run(["sudo", "-n", "tee", "/proc/sys/vm/drop_caches"], input="3\n", capture_output=True)
-        if out.returncode == 0:
-            return
-        reason = "dropping the page cache failed: %s" % out.stderr.strip()
+        if os.geteuid() == 0:
+            try:
+                with open("/proc/sys/vm/drop_caches", "w") as f:
+                    f.write("3\n")
+                return
+            except OSError as e:
+                reason = "writing /proc/sys/vm/drop_caches failed: %s" % e
+        else:
+            out = run(["sudo", "-n", "tee", "/proc/sys/vm/drop_caches"], input="3\n", capture_output=True)
+            if out.returncode == 0:
+                return
+            reason = "dropping the page cache failed: %s" % out.stderr.strip()
     else:
         reason = "the page cache cannot be dropped on %s" % platform.system()
     note = "cold attempts ran without dropping the page cache (%s)" % reason
