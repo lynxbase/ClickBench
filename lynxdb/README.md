@@ -140,6 +140,21 @@ after. It checks the answers where `answers/<scale>.json` exists and rewrites
 the version `dev`. On macOS it cannot drop the page cache and says so in the result's
 `notes`.
 
+An attempt that fails is `null`, and when no attempt of a query succeeds, the query gets
+the error: the server's message, or, when the server has exited during the query, that
+it did, from the kernel's log when the kernel killed it for running out of memory, else
+with the last line of `server.log`. As the driver records them, the attempts after the
+server has exited are failed too, and the next query starts it again. The harness stops
+with a `failure` when `NSOP_TIMEOUT` has passed before a query.
+
+At its peak the run at `100m` needs about 44 GB of free disk on a machine with 16 cores:
+the 100 files (14.7 GB), the parts (about 11.2 GB), as much again for a merge that
+rewrites all of them before it removes them, and the 16 request bodies (up to 170 MB
+each) that the server buffers on disk while the files load, plus a tenth. The harness
+counts this for the file systems of `LYNXDB_HITS_DIR` and `LYNXDB_DATA_DIR`, leaving out
+the files already downloaded, and refuses the run (exit status 2) when one has less
+free.
+
 `LYNXDB_PORT` (default 3100), `LYNXDB_DATA_DIR` (default `lynxdb-data`) and the server's
 own variables, such as `LYNXDB_INGEST_OTLP_HTTP_LISTEN` (default `localhost:4318`), move
 what the server uses; `LYNXDB_LOAD_JOBS` sets the files loaded at once (default the
