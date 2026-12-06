@@ -19,10 +19,12 @@ code=${written% *}
 time_s=${written#* }
 
 # A query that outlives query.sync_timeout is answered 202 with a job handle.
+# The last line of stderr is the server's message.
 if [ "${code}" != 200 ]; then
     cat "${out}" >&2
     echo >&2
-    echo "query: HTTP status ${code}" >&2
+    echo "query: HTTP status ${code}: $(jq -r '.error.message // .error // empty' "${out}" 2>/dev/null \
+        || head -c 300 "${out}")" >&2
     exit 1
 fi
 if [ "$(jq -r '.data.has_more' "${out}")" = true ]; then
