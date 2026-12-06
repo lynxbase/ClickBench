@@ -131,7 +131,6 @@ def compare(db, port, num, sql, ppl, label):
     width = len(columns) - (1 if num in HIDDEN else 0)
     full = [list(answers.canon_row(r, kinds)) for r in full]
     groups = answers.build(full, width, key, offset, limit)
-    expected = [r for g in groups for r in (g["rows"] if g["take"] == g["count"] else [])]
     response, error = lynxdb(port, ppl)
     out = ["%s:" % label]
     if error:
