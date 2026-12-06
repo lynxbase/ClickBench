@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""The harness of the ClickBench suite of nsop (nsop.yaml at the repository root).
+
+nsop runs it in this directory with the variables of its harness protocol:
+NSOP_SCALE, NSOP_QUERIES, NSOP_OUT, NSOP_BINARY and NSOP_TIMEOUT. It is a thin
+layer over the scripts that ../lib/benchmark-common.sh calls:
+
+1. takes the LynxDB binary of NSOP_BINARY, or builds one with ./install;
+2. downloads the files of the scale, hits_0.parquet to hits_<N-1>.parquet,
+   into LYNXDB_HITS_DIR (default this directory) unless they are there;
+3. loads them with ./load and times it as the driver does (./load, then
+   sync), counts the rows LynxDB holds and measures ./data-size;
+4. runs each query three times: the first after ./stop, dropping the page
+   cache and ./start (cold), the other two right after (hot), timed by
+   ./query as the round trip of the HTTP request, and checks the answer
+   against answers/<scale>.json when there is one;
+5. rewrites NSOP_OUT/result.json after the load and after every query, and
+   stops the server it started.
+
+It exits 2 for a scale or query it does not know and for a binary that does
+not name its version, and 1 when the load fails. On SIGTERM or SIGINT it stops
+the server, leaves the result.json of the queries measured so far and exits
+143 or 130.
+"""
+
+import concurrent.futures
+import json
+import os
+import platform
+import re
+import signal
+import subprocess
+import sys
+import time
+
+import answers
+
+# Files of the partitioned dataset and rows of each scale.
+SCALES = {"1m": (1, 1_000_000), "100m": (100, 99_997_497)}
+URL = "https://datasets.clickhouse.com/hits_compatible/athena_partitioned/hits_{}.parquet"
+TRIES = 3
+
+
+class Stopped(Exception):
+    def __init__(self, signum):
+        super().__init__("signal %d" % signum)
+        self.signum = signum
+
+
+def stop_on(signum, _frame):
+    raise Stopped(signum)
+
+
+def say(msg):
+    print("harness " + msg, flush=True)
+
+
+def refuse(msg):
+    print("harness: " + msg, file=sys.stderr, flush=True)
+    sys.exit(2)
+
+
+def run(args, **kw):
+    return subprocess.run(args, text=True, **kw)
+
+
+class Result:
+    def __init__(self, path):
+        self.path = path
+        self.doc = {"schema": 1, "queries": []}
+        self.notes = []
+
+    def write(self):
+        if self.notes:
+            self.doc["notes"] = "; ".join(self.notes)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.doc, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, self.path)
+
+
+def binary_version():
+    out = run(["./lynxdb", "version"], capture_output=True)
+    if out.returncode != 0:
+        refuse("./lynxdb version failed: %s" % out.stderr.strip())
+    info = json.loads(out.stdout)
+    if info.get("version") in (None, "", "dev"):
+        refuse("the binary reports version %r (commit %s): build it as the releases are, with the "
+               "-ldflags of tools/dist/ldflags.sh, so that the result names its version"
+               % (info.get("version"), info.get("commit")))
+    return info["version"], info.get("commit", "")
+
+
+def download(hits_dir, n):
+    def fetch(i):
+        path = os.path.join(hits_dir, "hits_%d.parquet" % i)
+        if os.path.exists(path):
+            return
+        tmp = path + ".part"
+        out = run(["curl", "-sS", "--fail", "--retry", "5", "-o", tmp, URL.format(i)], capture_output=True)
+        if out.returncode != 0:
+            raise RuntimeError("download of %s failed: %s" % (URL.format(i), out.stderr.strip()))
+        os.replace(tmp, path)
+
+    missing = [i for i in range(n) if not os.path.exists(os.path.join(hits_dir, "hits_%d.parquet" % i))]
+    if not missing:
+        return
+    say("downloading %d files into %s" % (len(missing), hits_dir))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        list(pool.map(fetch, missing))
+
+
+def drop_caches(result):
+    """Drops the page cache on Linux; elsewhere says that it cannot, once."""
+    if platform.system() == "Linux":
+        run(["sync"])
+        out = run(["sudo", "-n", "tee", "/proc/sys/vm/drop_caches"], input="3\n", capture_output=True)
+        if out.returncode == 0:
+            return
+        reason = "dropping the page cache failed: %s" % out.stderr.strip()
+    else:
+        reason = "the page cache cannot be dropped on %s" % platform.system()
+    note = "cold attempts ran without dropping the page cache (%s)" % reason
+    if note not in result.notes:
+        say("WARNING: " + note)
+        result.notes.append(note)
+
+
+def wait_check(up, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        ok = run(["./check"], capture_output=True).returncode == 0
+        if ok == up:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def restart(result):
+    run(["./stop"], capture_output=True)
+    wait_check(False, 60)
+    drop_caches(result)
+    run(["./start"], capture_output=True)
+    if not wait_check(True, 300):
+        raise RuntimeError("LynxDB did not answer ./check within 300 s of ./start")
+
+
+def query(text):
+    """Seconds and the answer of one attempt, or None and the error."""
+    out = run(["./query"], input=text, capture_output=True)
+    times = [l for l in out.stderr.splitlines() if re.fullmatch(r"[0-9]+(\.[0-9]+)?", l.strip())]
+    if out.returncode != 0 or not times:
+        lines = [l for l in out.stderr.splitlines() if l.strip()]
+        return None, lines[-1] if lines else "./query exited with status %d" % out.returncode
+    return float(times[-1]), json.loads(out.stdout)
+
+
+def main():
+    scale = os.environ.get("NSOP_SCALE", "")
+    if scale not in SCALES:
+        refuse("scale %r is not one of %s" % (scale, ", ".join(SCALES)))
+    files, rows = SCALES[scale]
+    if os.environ.get("NSOP_SCALE_ROWS") and int(os.environ["NSOP_SCALE_ROWS"]) != rows:
+        refuse("scale %s has %d rows here, nsop.yaml says %s" % (scale, rows, os.environ["NSOP_SCALE_ROWS"]))
+    texts = open("queries/lynxdb.ppl").read().splitlines()
+    keys = [k for k in os.environ.get("NSOP_QUERIES", "").split(",") if k]
+    for k in keys:
+        if not re.fullmatch(r"q[1-9][0-9]*", k) or int(k[1:]) > len(texts):
+            refuse("query %r is not one of q1 to q%d" % (k, len(texts)))
+    reference = {}
+    if os.path.exists("answers/%s.json" % scale):
+        with open("answers/%s.json" % scale) as f:
+            reference = json.load(f)["queries"]
+    result = Result(os.path.join(os.environ["NSOP_OUT"], "result.json"))
+
+    signal.signal(signal.SIGTERM, stop_on)
+    signal.signal(signal.SIGINT, stop_on)
+    started = False
+    try:
+        if os.environ.get("NSOP_BINARY"):
+            if os.path.lexists("lynxdb"):
+                os.remove("lynxdb")
+            os.symlink(os.environ["NSOP_BINARY"], "lynxdb")
+        else:
+            say("building LynxDB with ./install")
+            if run(["./install"]).returncode != 0:
+                print("harness: ./install failed", file=sys.stderr)
+                return 1
+        version, commit = binary_version()
+        result.doc["system"] = {"version": version}
+        say("LynxDB %s, commit %s" % (version, commit))
+
+        hits_dir = os.path.abspath(os.environ.get("LYNXDB_HITS_DIR", "."))
+        download(hits_dir, files)
+
+        env = dict(os.environ, LYNXDB_HITS_DIR=hits_dir, LYNXDB_HITS_FILES=str(files))
+        say("loading %d files" % files)
+        started = True
+        t0 = time.time()
+        load = run(["./load"], env=env)
+        run(["sync"])
+        seconds = round(time.time() - t0, 3)
+        if load.returncode != 0:
+            print("harness: ./load failed with status %d" % load.returncode, file=sys.stderr)
+            return 1
+        _, counted = query("source=hits | stats count()")
+        if not isinstance(counted, dict):
+            print("harness: counting the rows failed: %s" % counted, file=sys.stderr)
+            return 1
+        held = counted["data"]["rows"][0][0]
+        size = int(run(["./data-size"], capture_output=True, check=True).stdout.strip())
+        result.doc["load"] = {"seconds": seconds, "rows": held}
+        result.doc["storage"] = {"bytes": size}
+        with open("load.log") as f:
+            refused = [json.loads(l) for l in f if l.strip()]
+        failed = sum(r.get("failed", 0) for r in refused)
+        expired = sum(r.get("expired", 0) for r in refused)
+        if failed or expired:
+            result.notes.append("the load refused %d rows as failed and %d as expired" % (failed, expired))
+        if held != rows:
+            result.notes.append("LynxDB holds %d rows of the %d of the dataset" % (held, rows))
+        say("loaded %d rows in %.1f s, %d bytes; %d rows failed, %d expired" % (held, seconds, size, failed, expired))
+        result.write()
+
+        for key in keys:
+            text = texts[int(key[1:]) - 1]
+            restart(result)
+            times, error, answer = [], None, None
+            for _ in range(TRIES):
+                seconds, got = query(text)
+                times.append(seconds)
+                if seconds is None:
+                    error = got
+                else:
+                    answer = got
+            entry = {"key": key, "cold": times[:1], "hot": times[1:]}
+            summary = "%s: cold %s, hot %s" % (key, *[" ".join("%.3f" % t if t is not None else "null" for t in ts)
+                                                     for ts in (times[:1], times[1:])])
+            if answer is None:
+                entry["error"] = error
+                summary += ", error: %s" % error
+            else:
+                spec = reference.get(key)
+                got = answers.rows_of(answer, spec["columns"] if spec else [])
+                entry["answer"] = {"rows": len(got)}
+                summary += ", %d rows" % len(got)
+                if spec:
+                    problem = answers.check(spec["groups"], got, spec["kinds"], spec["key"], spec["width"])
+                    entry["answer"]["check"] = "mismatch" if problem else "match"
+                    summary += ", mismatch: %s" % problem if problem else ", match"
+                if error:
+                    summary += " (an attempt failed: %s)" % error
+            result.doc["queries"].append(entry)
+            result.write()
+            say(summary)
+        return 0
+    except Stopped as e:
+        say("stopped by signal %d; result.json holds %d queries" % (e.signum, len(result.doc["queries"])))
+        return 128 + e.signum
+    except Exception as e:
+        result.doc["failure"] = str(e).splitlines()[0] if str(e) else type(e).__name__
+        print("harness: %s" % result.doc["failure"], file=sys.stderr)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if started:
+            run(["./stop"])
+        if "load" in result.doc:
+            result.write()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
