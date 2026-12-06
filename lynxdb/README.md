@@ -25,8 +25,9 @@ The load reads the partitioned Parquet files, `hits_0.parquet` to `hits_99.parqu
   `span(_time, 1m)` and `minute(_time)` serve Q19 and Q43. EventTime, ClientEventTime
   and LocalEventTime also stay integers, seconds since the epoch, and EventDate the
   number of days since 1970-01-01, as the files store them. Q37 to Q43 compare EventDate
-  with `datediff('2013-07-01', '1970-01-01')`, the same day as a number, and Q7 and Q41
-  answer EventDate as that number (15901 for 2013-07-15).
+  with `datediff('2013-07-01', '1970-01-01')`, the same day as a number. Where an answer
+  holds these columns (Q7, Q24, Q41), `strftime` writes them as a date or a time after
+  the aggregation or the `head`, so that only the rows of the answer are converted.
 - A file is loaded whole or not at all, and its two row groups are read in parallel.
   The first file, 122 MB, holds 1,000,000 rows and starts with the rows that
   `hits.json.gz` and `hits.tsv.gz` start with; it is the slice that the test loads.

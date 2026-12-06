@@ -14,7 +14,6 @@ there are more than CANDIDATES of them: the harness then checks only the key
 of such rows.
 """
 
-import datetime
 import hashlib
 import json
 import re
@@ -42,24 +41,21 @@ def kind_of(sql_type):
 def canon(value, kind=None):
     """A value in a form that compares equal across the two engines.
 
-    kind is the kind of the reference's column (kind_of). LynxDB holds
-    EventDate as the number of days and EventTime, ClientEventTime and
-    LocalEventTime as the seconds since the epoch, as the Parquet files store
-    them (see README.md), where the reference has a date or a time.
+    kind is the kind of the reference's column (kind_of): a date is written
+    YYYY-MM-DD and a time YYYY-MM-DD HH:MM:SS, whichever of the forms of
+    ISO 8601 the engine answers.
     """
     if value is None:
         return None
     if isinstance(value, bool):
         value = int(value)
     if kind in ("date", "time"):
-        if isinstance(value, int):
-            epoch = datetime.datetime(1970, 1, 1)
-            step = datetime.timedelta(days=value) if kind == "date" else datetime.timedelta(seconds=value)
-            return (epoch + step).strftime("%Y-%m-%d %H:%M:%S")
         m = _TIME.match(str(value))
-        if m:
-            return "%s %s" % (m.group(1), m.group(2) or "00:00:00")
-        return str(value)
+        if not m:
+            return str(value)
+        if kind == "date":
+            return m.group(1)
+        return "%s %s" % (m.group(1), m.group(2) or "00:00:00")
     if kind == "float":
         # Ten significant digits: the engines add floating point numbers in
         # different orders.
