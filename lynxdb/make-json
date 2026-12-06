@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Writes the result file of a run of ./benchmark.sh from its log.
+
+    ./benchmark.sh 2>&1 | tee log.txt
+    ./make-json c8g.4xlarge log.txt    # writes results/<YYYYMMDD>/c8g.4xlarge.json
+
+The log is read as the parser of the results database reads it
+(../prepare-database.sql): the lines "Load time:", "Data size:", the 43 lines
+"[t1, t2, t3]," and "Startup time:", "Concurrent QPS:" and "Concurrent error
+ratio:"; the fields of the system come from template.json.
+"""
+
+import datetime
+import json
+import os
+import re
+import sys
+
+
+def number(text):
+    if text is None or text == "null":
+        return None
+    value = round(float(text), 3)
+    return int(value) if value.is_integer() else value
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.strip())
+    machine, log = sys.argv[1], open(sys.argv[2]).read()
+    template = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.json")))
+
+    loads = re.findall(r"Load time:\s*(\d+)", log)
+    sizes = re.findall(r"Data size: *(\d+)", log)
+    runs = re.findall(r"\n *\[([\d.]+|null),\s*([\d.]+|null),\s*([\d.]+|null)\]", log)
+    if not loads or not sizes or len(runs) != 43:
+        sys.exit("make-json: the log has %d load times, %d data sizes and %d lines of times, not 43"
+                 % (len(loads), len(sizes), len(runs)))
+
+    def found(pattern):
+        m = re.search(pattern + r": ([0-9.]+|null)", log)
+        return number(m.group(1)) if m else None
+
+    date = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    fields = [
+        ("system", template["system"]),
+        ("date", date),
+        ("machine", machine),
+        ("cluster_size", 1),
+        ("proprietary", template["proprietary"]),
+        ("hardware", template["hardware"]),
+        ("tuned", template["tuned"]),
+        ("tags", template["tags"]),
+        ("load_time", sum(int(x) for x in loads)),
+        ("data_size", sum(int(x) for x in sizes)),
+        ("concurrent_qps", found("Concurrent QPS")),
+        ("concurrent_error_ratio", found("Concurrent error ratio")),
+        ("startup_time", found("Startup time")),
+    ]
+    lines = ["    %s: %s" % (json.dumps(k), json.dumps(v, separators=(",", ":")) if k == "tags" else json.dumps(v))
+             for k, v in fields]
+    rows = ["        [%s]" % ", ".join(json.dumps(number(t)) for t in run) for run in runs]
+    text = "{\n" + ",\n".join(lines) + ',\n    "result": [\n' + ",\n".join(rows) + "\n    ]\n}\n"
+
+    out = os.path.join("results", date.replace("-", ""), machine + ".json")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w") as f:
+        f.write(text)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()
