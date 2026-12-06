@@ -6,6 +6,7 @@ NSOP_SCALE, NSOP_QUERIES, NSOP_OUT, NSOP_BINARY and NSOP_TIMEOUT. It is a thin
 layer over the scripts that ../lib/benchmark-common.sh calls:
 
 1. takes the LynxDB binary of NSOP_BINARY, or builds one with ./install;
+   refuses when the disk has less free space than the run needs at its peak;
 2. downloads the files of the scale, hits_0.parquet to hits_<N-1>.parquet,
    into LYNXDB_HITS_DIR (default this directory) unless they are there;
 3. loads them with ./load and times it as the driver does (./load, then
@@ -20,8 +21,8 @@ layer over the scripts that ../lib/benchmark-common.sh calls:
 5. rewrites NSOP_OUT/result.json after the load and after every query, and
    stops the server it started.
 
-It exits 2 for a scale or query it does not know and for a binary that does
-not name its version, and 1 when the load fails or
+It exits 2 for a scale or query it does not know, for a binary that does not
+name its version and for too little free disk, and 1 when the load fails or
 NSOP_TIMEOUT has passed before a query. On SIGTERM or SIGINT it stops the
 server, leaves the result.json of the queries measured so far and exits 143
 or 130.
@@ -42,6 +43,13 @@ import answers
 # Files of the partitioned dataset and rows of each scale.
 SCALES = {"1m": (1, 1_000_000), "100m": (100, 99_997_497)}
 URL = "https://datasets.clickhouse.com/hits_compatible/athena_partitioned/hits_{}.parquet"
+# Bytes of the files of each scale: hits_0.parquet, and all 100.
+PARQUET_BYTES = {1: 122_446_530, 100: 14_737_666_736}
+# Bytes that LynxDB stores per row of hits after the load: 111,561,773 for
+# the first file.
+STORED_PER_ROW = 112
+# More than the largest file, whose request body the server buffers on disk.
+BODY_BYTES = 170_000_000
 TRIES = 3
 
 
@@ -113,6 +121,34 @@ def download(hits_dir, n):
     say("downloading %d files into %s" % (len(missing), hits_dir))
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(fetch, missing))
+
+
+def disk_needed(hits_dir, data_dir, files, rows):
+    """Refuses the run when a file system has less free space than it needs.
+
+    At the peak the file system of the data holds the parts, as much again
+    for a merge that rewrites all of them before it removes them (the index
+    has one partition), and the bodies of the files loaded at once; that of
+    the dataset the files still to download. A tenth more is the margin.
+    """
+    jobs = int(os.environ.get("LYNXDB_LOAD_JOBS") or os.cpu_count())
+    missing = sum(not os.path.exists(os.path.join(hits_dir, "hits_%d.parquet" % i)) for i in range(files))
+    needs = {}
+    for path, need in ((data_dir, 2 * rows * STORED_PER_ROW + jobs * BODY_BYTES),
+                       (hits_dir, PARQUET_BYTES[files] * missing // files)):
+        while not os.path.exists(path):
+            path = os.path.dirname(path)
+        dev = os.stat(path).st_dev
+        old = needs.get(dev, (path, 0))
+        needs[dev] = (old[0], old[1] + need)
+    for path, need in needs.values():
+        need = need * 11 // 10
+        st = os.statvfs(path)
+        free = st.f_bavail * st.f_frsize
+        say("disk: %.1f GB free on the file system of %s, the run needs %.1f GB" % (free / 1e9, path, need / 1e9))
+        if free < need:
+            refuse("%.1f GB free on the file system of %s, but the run needs about %.1f GB there at its peak"
+                   % (free / 1e9, path, need / 1e9))
 
 
 def server_pid():
@@ -242,6 +278,7 @@ def main():
         say("LynxDB %s, commit %s" % (version, commit))
 
         hits_dir = os.path.abspath(os.environ.get("LYNXDB_HITS_DIR", "."))
+        disk_needed(hits_dir, os.path.abspath(os.environ.get("LYNXDB_DATA_DIR", "lynxdb-data")), files, rows)
         download(hits_dir, files)
 
         env = dict(os.environ, LYNXDB_HITS_DIR=hits_dir, LYNXDB_HITS_FILES=str(files))
