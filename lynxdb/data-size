@@ -1,0 +1,12 @@
+#!/bin/bash
+set -e
+
+# Everything the server keeps in its data directory: the parts of the index,
+# its manifest and settings, and the server's own files.
+dir="${LYNXDB_DATA_DIR:-lynxdb-data}"
+if du -sb "${dir}" >/dev/null 2>&1; then
+    du -sb "${dir}" | cut -f1
+else
+    # BSD du has no -b.
+    find "${dir}" -type f -print0 | xargs -0 stat -f %z | awk '{ s += $1 } END { print s + 0 }'
+fi

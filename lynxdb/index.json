@@ -1,0 +1,4 @@
+{
+  "time_fields": ["EventTime"],
+  "sort_key": ["CounterID", "EventDate", "UserID"]
+}

@@ -1,0 +1,4 @@
+# What install, load and the harness leave behind.
+/lynxdb
+/lynxdb-data
+/load.log

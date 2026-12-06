@@ -1,0 +1,35 @@
+#!/bin/bash
+# Reads a PPL query from stdin, runs it with the HTTP API.
+# Stdout: the answer (JSON). Stderr: the server's own time of the query as
+# "server_seconds: <s>", then the runtime in fractional seconds on the last
+# line: the wall-clock time of the HTTP request, as for VictoriaLogs.
+set -e
+
+query=$(cat)
+
+out=$(mktemp "${TMPDIR:-/var/tmp}/lynxdb-query.XXXXXX")
+trap 'rm -f "${out}"' EXIT
+
+# limit asks for every row up to the server's largest page (50000), so that a
+# query without head, such as Q20, sends its whole answer.
+written=$(curl -sS -o "${out}" -w '%{http_code} %{time_total}' \
+    -G "http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/query" \
+    --data-urlencode "q=${query}" --data-urlencode 'limit=50000')
+code=${written% *}
+time_s=${written#* }
+
+# A query that outlives query.sync_timeout is answered 202 with a job handle.
+if [ "${code}" != 200 ]; then
+    cat "${out}" >&2
+    echo >&2
+    echo "query: HTTP status ${code}" >&2
+    exit 1
+fi
+if [ "$(jq -r '.data.has_more' "${out}")" = true ]; then
+    echo "query: the answer has more rows than one page holds" >&2
+    exit 1
+fi
+
+cat "${out}"
+echo "server_seconds: $(jq -r '.meta.took_ms / 1000' "${out}")" >&2
+echo "${time_s}" >&2

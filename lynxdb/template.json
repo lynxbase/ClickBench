@@ -1,0 +1,11 @@
+{
+  "system": "LynxDB",
+  "proprietary": "no",
+  "hardware": "cpu",
+  "tuned": "no",
+  "category": "enthusiast",
+  "tags": [
+    "Go",
+    "column-oriented"
+  ]
+}

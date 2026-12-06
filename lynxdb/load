@@ -1,0 +1,61 @@
+#!/bin/bash
+set -e -o pipefail
+
+API="http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1"
+DATA_DIR="${LYNXDB_DATA_DIR:-lynxdb-data}"
+# The partitioned dataset, hits_0.parquet to hits_99.parquet; a test loads the
+# first files only.
+HITS_DIR="${LYNXDB_HITS_DIR:-.}"
+HITS_FILES="${LYNXDB_HITS_FILES:-100}"
+# Files loaded at once: each file has two row groups, and the server reads the
+# row groups of a file on a core each.
+JOBS="${LYNXDB_LOAD_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+
+files=()
+for i in $(seq 0 $((HITS_FILES - 1))); do
+    f="${HITS_DIR}/hits_${i}.parquet"
+    [ -f "${f}" ] || { echo "load: ${f} is missing" >&2; exit 1; }
+    files+=("${f}")
+done
+
+# Idempotent: start from an empty data directory.
+./stop
+rm -rf "${DATA_DIR}"
+./start
+for i in $(seq 1 300); do
+    ./check >/dev/null 2>&1 && break
+    [ "$i" -eq 300 ] && { echo "load: LynxDB did not start" >&2; exit 1; }
+    sleep 0.2
+done
+
+# The design of the index, declared when it is created, as the load of
+# ClickHouse creates its table with a primary key: see README.md.
+response=$(curl -sS -w '\n%{http_code}' -X PUT -H 'Content-Type: application/json' \
+    --data-binary @index.json "${API}/indexes/hits")
+code=$(tail -n1 <<< "${response}")
+if [ "${code}" != 200 ] && [ "${code}" != 201 ]; then
+    echo "load: creating the index failed with HTTP ${code}: $(sed '$d' <<< "${response}")" >&2
+    exit 1
+fi
+
+# One request per file, as the files are published; binary_as_string reads the
+# string columns, which the files store as binary without a string
+# annotation, as UTF-8 text. A failed request fails the load. load.log gets the
+# response for every file.
+printf '%s\n' "${files[@]}" \
+    | xargs -P "${JOBS}" -I '{}' bash -c 'set -o pipefail
+        response=$(curl -sS --fail-with-body -X POST -H "Content-Type: application/vnd.apache.parquet" \
+            -T "$1" "$2/ingest?index=hits&binary_as_string=true") \
+            || { echo "load: $1: ${response}" >&2; exit 1; }
+        jq -c --arg file "$1" ".data + {file: \$file}" <<< "${response}"' _ '{}' "${API}" \
+    > load.log
+
+# A stats request writes the buffered events to disk first.
+events=$(curl -sS --fail "${API}/stats" | jq -e '.data.indexes[] | select(.name == "hits") | .events')
+accepted=$(jq -s 'map(.accepted) | add' load.log)
+if [ "${events}" != "${accepted}" ]; then
+    echo "load: ${accepted} rows accepted, but the index has ${events}" >&2
+    exit 1
+fi
+echo "load: ${accepted} rows from $(wc -l < load.log | tr -d ' ') files," \
+    "$(jq -s 'map(.failed) | add' load.log) failed, $(jq -s 'map(.expired) | add' load.log) expired"
