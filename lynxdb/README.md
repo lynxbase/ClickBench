@@ -85,7 +85,11 @@ The texts compute what `../clickhouse/queries.sql` computes. Where PPL differs:
 - `avg(UserID)` sums in a 64-bit integer, which overflows on these IDs, so Q4 casts to a
   double first, as ClickHouse's `avg` computes in floating point.
 - `COUNT(DISTINCT x)` is `distinct_count(x)`, which is exact, as ClickHouse's
-  `uniqExact`.
+  `uniqExact`: in 26.12.2.9 both of its executors, over the columns and over rows, keep
+  a set of 128-bit hashes of the values, whatever the number of values, parts or
+  partitions; only `distinct_count_approx` estimates. The note of the PPL docs that
+  `distinct_count` is estimated beyond 10,000 values per group does not hold for this
+  release.
 - `LIMIT 10 OFFSET n` is `head 10 from n`; `fields` puts the columns in the order of the
   select list.
 
