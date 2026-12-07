@@ -178,7 +178,9 @@ the two agree. The cap of a query attempt is one hour at every scale (see above)
 fields named by their dotted paths, without the original text, which is JSONBench's
 grey zone of a native JSON type that flattens at insertion, as for VictoriaLogs,
 Elasticsearch without `_source`, GreptimeDB and Quickwit. The JSONBench page hides
-these systems by default; nsop has no such filter.
+these systems by default. In nsop LynxDB has the tag `flattened` (`../../nsop.yaml`), as
+the imported results of these systems have (see below), so that the Type filter can hide
+them, and the suite's `settings` say so.
 
 ### Queries
 
