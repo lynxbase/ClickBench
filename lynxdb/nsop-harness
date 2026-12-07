@@ -123,6 +123,25 @@ def download(hits_dir, n):
         list(pool.map(fetch, missing))
 
 
+def load_jobs():
+    """Files ./load loads at once: LYNXDB_LOAD_JOBS, else one per core and per
+    4 GiB of memory, at least one, as ./load counts them.
+
+    A file being loaded takes up to about 2 GB of the server's memory: 16 at
+    once were killed for running out of memory at 29.4 GB on a machine of
+    31 GiB.
+    """
+    if os.environ.get("LYNXDB_LOAD_JOBS"):
+        return int(os.environ["LYNXDB_LOAD_JOBS"])
+    try:
+        with open("/proc/meminfo") as f:
+            kib = int(next(l for l in f if l.startswith("MemTotal:")).split()[1])
+        gib = kib // (1 << 20)
+    except OSError:
+        gib = int(run(["sysctl", "-n", "hw.memsize"], capture_output=True).stdout) >> 30
+    return max(1, min(os.cpu_count(), gib // 4))
+
+
 def disk_needed(hits_dir, data_dir, files, rows):
     """Refuses the run when a file system has less free space than it needs.
 
@@ -131,7 +150,7 @@ def disk_needed(hits_dir, data_dir, files, rows):
     has one partition), and the bodies of the files loaded at once; that of
     the dataset the files still to download. A tenth more is the margin.
     """
-    jobs = int(os.environ.get("LYNXDB_LOAD_JOBS") or os.cpu_count())
+    jobs = load_jobs()
     missing = sum(not os.path.exists(os.path.join(hits_dir, "hits_%d.parquet" % i)) for i in range(files))
     needs = {}
     for path, need in ((data_dir, 2 * rows * STORED_PER_ROW + jobs * BODY_BYTES),
@@ -289,8 +308,10 @@ def main():
         disk_needed(hits_dir, os.path.abspath(os.environ.get("LYNXDB_DATA_DIR", "lynxdb-data")), files, rows)
         download(hits_dir, files)
 
-        env = dict(os.environ, LYNXDB_HITS_DIR=hits_dir, LYNXDB_HITS_FILES=str(files))
-        say("loading %d files" % files)
+        jobs = load_jobs()
+        env = dict(os.environ, LYNXDB_HITS_DIR=hits_dir, LYNXDB_HITS_FILES=str(files), LYNXDB_LOAD_JOBS=str(jobs))
+        say("loading %d files, %d at once" % (files, jobs))
+        result.notes.append("the load ran %d files at once" % jobs)
         started = True
         t0 = time.time()
         load = run(["./load"], env=env)

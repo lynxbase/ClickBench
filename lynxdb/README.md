@@ -157,8 +157,13 @@ free.
 
 `LYNXDB_PORT` (default 3100), `LYNXDB_DATA_DIR` (default `lynxdb-data`) and the server's
 own variables, such as `LYNXDB_INGEST_OTLP_HTTP_LISTEN` (default `localhost:4318`), move
-what the server uses; `LYNXDB_LOAD_JOBS` sets the files loaded at once (default the
-number of cores).
+what the server uses; `LYNXDB_LOAD_JOBS` sets the files loaded at once. By default
+`load` and the harness load one file per core and per 4 GiB of memory, at least one: 16
+on a machine of 16 cores and 128 GiB, 7 on one of 16 cores and 31 GiB. A file being
+loaded takes up to about 2 GB of the server's memory (16 at once reached 29.4 GB and
+were killed for running out of memory on a c8g.4xlarge, 31 GiB), so the bound leaves
+half of the memory to the rest of the server and the page cache. The harness writes
+the number into its log and into the result's `notes`.
 
 ## Test
 

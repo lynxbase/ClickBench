@@ -8,8 +8,17 @@ DATA_DIR="${LYNXDB_DATA_DIR:-lynxdb-data}"
 HITS_DIR="${LYNXDB_HITS_DIR:-.}"
 HITS_FILES="${LYNXDB_HITS_FILES:-100}"
 # Files loaded at once: each file has two row groups, and the server reads the
-# row groups of a file on a core each.
-JOBS="${LYNXDB_LOAD_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+# row groups of a file on a core each. A file being loaded takes up to about
+# 2 GB of the server's memory, so at most one file per 4 GiB of the machine's
+# memory, and at most one per core (README.md).
+cores=$(getconf _NPROCESSORS_ONLN)
+if [ -r /proc/meminfo ]; then
+    mem_gib=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo)
+else
+    mem_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+fi
+jobs=$(( mem_gib / 4 < cores ? mem_gib / 4 : cores ))
+JOBS="${LYNXDB_LOAD_JOBS:-$(( jobs > 1 ? jobs : 1 ))}"
 
 files=()
 for i in $(seq 0 $((HITS_FILES - 1))); do
