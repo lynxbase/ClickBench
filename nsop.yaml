@@ -1,8 +1,7 @@
 # The suites of ClickBench and JSONBench for nsop: LynxDB, whose entries are
 # lynxdb/ and json/lynxdb/, against the published results of the other
-# systems. The README.md of each entry describes it, its settings (this file
-# declares none) and its test; docs/suites.md in github.com/lynxbase/nsop
-# describes every key.
+# systems. The README.md of each entry describes it, its settings and its
+# test; docs/suites.md in github.com/lynxbase/nsop describes every key.
 
 schema: 1
 
@@ -10,7 +9,10 @@ system:
   key: lynxdb
   name: LynxDB
   language: PPL
-  tags: [Go, column-oriented]
+  # flattened: JSON documents are stored as fields named by their dotted
+  # paths, JSONBench's retains_structure "no", which the published results of
+  # the jsonbench suite carry as the same tag.
+  tags: [Go, column-oriented, flattened]
 
 suites:
   - key: clickbench
@@ -175,6 +177,13 @@ suites:
     command: [./nsop-harness]
     timeout: 12h
     default-scale: 1000m
+    settings: >-
+      retention 0s, ingest.max_body_size 1gb, query.sync_timeout 1h; index
+      sorted by kind, commit.operation, commit.collection, did, in one
+      partition, merged at the end of the load. Documents are stored
+      flattened into fields of their dotted paths (retains_structure no), as
+      by VictoriaLogs and Elasticsearch (no source); JSONBench's page hides
+      such systems by default.
 
     # The first N of the 1000 files of one million lines each.
     scales:
