@@ -1,7 +1,8 @@
-# The suite of ClickBench for nsop: LynxDB, whose entry is lynxdb/, against
-# the published results of the other systems. lynxdb/README.md describes the
-# entry, its settings (this file declares none) and its test; docs/suites.md in
-# github.com/lynxbase/nsop describes every key.
+# The suites of ClickBench and JSONBench for nsop: LynxDB, whose entries are
+# lynxdb/ and json/lynxdb/, against the published results of the other
+# systems. The README.md of each entry describes it, its settings (this file
+# declares none) and its test; docs/suites.md in github.com/lynxbase/nsop
+# describes every key.
 
 schema: 1
 
@@ -165,3 +166,51 @@ suites:
         name: ClickHouse
         language: SQL
         source: https://github.com/ClickHouse/ClickBench/blob/main/clickhouse/queries.sql
+
+  - key: jsonbench
+    title: JSONBench
+    dataset: Bluesky events as JSON
+    methodology: https://github.com/ClickHouse/ClickBench/tree/main/json
+    dir: json/lynxdb
+    command: [./nsop-harness]
+    timeout: 12h
+    default-scale: 1000m
+
+    # The first N of the 1000 files of one million lines each.
+    scales:
+      - { key: 1m, rows: 1000000 }
+      - { key: 10m, rows: 10000000 }
+      - { key: 100m, rows: 100000000 }
+      - { key: 1000m, rows: 1000000000 }
+
+    # The lines of queries/lynxdb.ppl and of the other systems' files, in order.
+    queries:
+      - key: q1
+        title: Events by collection
+        kind: group-by query
+      - key: q2
+        title: Created records and distinct users by collection
+        kind: group-by query
+      - key: q3
+        title: Posts, reposts and likes by hour of the day
+        kind: group-by query
+      - key: q4
+        title: The three users who posted first
+        kind: top-n query
+      - key: q5
+        title: The three users with the longest span between first and last post
+        kind: top-n query
+
+    systems:
+      - key: clickhouse
+        name: ClickHouse
+        language: SQL
+        source: https://github.com/ClickHouse/ClickBench/blob/main/json/clickhouse/queries.sql
+      - key: victorialogs
+        name: VictoriaLogs
+        language: LogsQL
+        source: https://github.com/ClickHouse/ClickBench/blob/main/json/victorialogs/queries.logsql
+      - key: elasticsearch
+        name: Elasticsearch
+        language: ES|QL
+        source: https://github.com/ClickHouse/ClickBench/blob/main/json/elasticsearch/queries.txt
