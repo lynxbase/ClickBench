@@ -6,7 +6,7 @@ as `../json/lynxdb` does for JSONBench, and has a harness for
 [nsop](https://github.com/lynxbase/nsop) (`nsop-harness`, declared in `../nsop.yaml`).
 
 `install` builds LynxDB from source: `LYNXDB_REPO` (default
-`https://github.com/lynxbase/lynxdb`) at `LYNXDB_REF` (default `v26.12.2.9-stable`), with
+`https://github.com/lynxbase/lynxdb`) at `LYNXDB_REF` (default `v26.12.3.29-stable`), with
 Go 1.27 or later from the path or the official Go tarball, and with the flags of the
 release builds (`tools/dist/ldflags.sh` of the checkout), so that `lynxdb version` names
 the release and its commit. Delete `./lynxdb` to build again.

@@ -7,7 +7,7 @@ set -e -o pipefail
 # (tools/dist/ldflags.sh of the checkout), so `lynxdb version` names the
 # release and its commit.
 : "${LYNXDB_REPO:=https://github.com/lynxbase/lynxdb}"
-: "${LYNXDB_REF:=v26.12.2.9-stable}"
+: "${LYNXDB_REF:=v26.12.3.29-stable}"
 : "${GO_VERSION:=1.27.4}"
 
 # The scripts read the HTTP API's answers with jq. Root, as on a machine run
