@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""The harness of the JSONBench suite of nsop (nsop.yaml at the repository root).
+
+nsop runs it in this directory with the variables of its harness protocol:
+NSOP_SCALE, NSOP_QUERIES, NSOP_OUT, NSOP_BINARY and NSOP_TIMEOUT. It is a thin
+layer over the scripts that ../lib/benchmark-common.sh calls:
+
+1. takes the LynxDB binary of NSOP_BINARY (or ./lynxdb) and refuses one that
+   does not name its release;
+2. refuses the run when a file system has less free space than the run needs
+   at its peak;
+3. downloads the files of the scale, file_0001.json.gz to file_<N>.json.gz,
+   into BENCH_DATA_DIR (default /data/bluesky) unless they are there; a file
+   is written under a .part name, resumed from there and renamed when whole;
+4. loads them with ./load, which removes the data of an earlier load first,
+   and times it as the driver does (./load, then sync); counts the documents
+   with ./count and measures ./data-size;
+5. runs each query three times: the first after ./stop, dropping the page
+   cache and ./start (cold), the other two right after (hot), timed by ./query
+   as the round trip of the HTTP request. An attempt that runs longer than
+   LYNXDB_QUERY_TIMEOUT seconds is killed and null, and so are the attempts
+   after it, as the driver records them. The answer is checked against
+   answers/<scale>.json when there is one;
+6. rewrites NSOP_OUT/result.json after the load and after every query, and
+   stops the server it started.
+
+It exits 2 for a scale or query it does not know, for a binary that does not
+name its version and for too little free disk, and 1 when the download or the
+load fails or NSOP_TIMEOUT has passed before a query; then the last line of its
+standard error starts with "harness: FAILED:". On SIGTERM or SIGINT it stops
+the server, leaves the result.json of the queries measured so far and exits
+143 or 130.
+"""
+
+import concurrent.futures
+import json
+import os
+import platform
+import re
+import signal
+import subprocess
+import sys
+import time
+
+import compare
+
+# Files of each scale: a file holds one million lines.
+SCALES = {"1m": 1, "10m": 10, "100m": 100, "1000m": 1000}
+URL = "https://clickhouse-public-datasets.s3.amazonaws.com/bluesky/file_%04d.json.gz"
+# More than the largest file: they are 130 to 137 MB.
+FILE_BYTES = 140_000_000
+# Bytes the index takes per document after the load and its merge: 100.9 MB
+# for 1m, 92.7 GB for 1000m (README.md). The merge writes the new parts before
+# it removes the old ones, so the peak is twice that.
+STORED_PER_ROW = 101
+TRIES = 3
+
+
+class Stopped(Exception):
+    def __init__(self, signum):
+        super().__init__("signal %d" % signum)
+        self.signum = signum
+
+
+def stop_on(signum, _frame):
+    raise Stopped(signum)
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def refuse(msg):
+    print("harness: " + msg, file=sys.stderr, flush=True)
+    sys.exit(2)
+
+
+def run(args, **kw):
+    return subprocess.run(args, text=True, **kw)
+
+
+class Result:
+    def __init__(self, path):
+        self.path = path
+        self.doc = {"schema": 1, "queries": []}
+        self.notes = []
+
+    def write(self):
+        if self.notes:
+            self.doc["notes"] = "; ".join(self.notes)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.doc, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, self.path)
+
+
+def binary_version():
+    out = run(["./lynxdb", "version"], capture_output=True)
+    if out.returncode != 0:
+        refuse("./lynxdb version failed: %s" % out.stderr.strip())
+    info = json.loads(out.stdout)
+    if info.get("version") in (None, "", "dev"):
+        refuse("the binary reports version %r (commit %s): build it as the releases are, with the "
+               "-ldflags of tools/dist/ldflags.sh, so that the result names its version"
+               % (info.get("version"), info.get("commit")))
+    return info["version"], info.get("commit", "")
+
+
+def file_path(data_dir, i):
+    return os.path.join(data_dir, "file_%04d.json.gz" % i)
+
+
+def dir_bytes(path):
+    total = 0
+    for root, _, names in os.walk(path):
+        for n in names:
+            try:
+                total += os.lstat(os.path.join(root, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def disk_needed(data_dir, store_dir, files):
+    """Refuses the run when a file system has less free space than it needs.
+
+    The store needs its parts twice over while the load's merge rewrites
+    them; the dataset directory the files still to download. The store of an
+    earlier load, which ./load removes, counts as free. A tenth more is the
+    margin.
+    """
+    missing = sum(not os.path.exists(file_path(data_dir, i)) for i in range(1, files + 1))
+    needs = {}
+    for path, need, freed in ((store_dir, 2 * files * 1_000_000 * STORED_PER_ROW, dir_bytes(store_dir)),
+                              (data_dir, missing * FILE_BYTES, 0)):
+        while not os.path.exists(path):
+            path = os.path.dirname(path)
+        dev = os.stat(path).st_dev
+        old = needs.get(dev, (path, 0, 0))
+        needs[dev] = (old[0], old[1] + need, old[2] + freed)
+    for path, need, freed in needs.values():
+        need = need * 11 // 10
+        st = os.statvfs(path)
+        free = st.f_bavail * st.f_frsize + freed
+        say("disk: %.1f GB free on the file system of %s (%.1f GB of it the store of an earlier load), "
+            "the run needs %.1f GB" % (free / 1e9, path, freed / 1e9, need / 1e9))
+        if free < need:
+            refuse("%.1f GB free on the file system of %s, but the run needs about %.1f GB there at its peak"
+                   % (free / 1e9, path, need / 1e9))
+
+
+def download(data_dir, files):
+    """Downloads the files of the scale that are not there, 16 at once."""
+    os.makedirs(data_dir, exist_ok=True)
+    missing = [i for i in range(1, files + 1) if not os.path.exists(file_path(data_dir, i))]
+    if not missing:
+        say("download: the %d files are in %s" % (files, data_dir))
+        return
+    say("download: %d of %d files into %s" % (len(missing), files, data_dir))
+    t0 = time.time()
+    done = []
+
+    def fetch(i):
+        path = file_path(data_dir, i)
+        tmp = path + ".part"
+        # -C - resumes a .part left by an earlier run.
+        out = run(["curl", "-sS", "--fail", "--retry", "10", "--retry-delay", "5", "--retry-all-errors",
+                   "-C", "-", "-o", tmp, URL % i], capture_output=True)
+        if out.returncode != 0:
+            raise RuntimeError("download of %s failed: %s" % (URL % i, out.stderr.strip()))
+        os.replace(tmp, path)
+        done.append(i)
+        if len(done) % 50 == 0 or len(done) == len(missing):
+            say("download: %d of %d files, %.0f s" % (len(done), len(missing), time.time() - t0))
+
+    with concurrent.futures.ThreadPoolExecutor(16) as pool:
+        list(pool.map(fetch, missing))
+
+
+def server_pid():
+    try:
+        with open("server.pid") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def why_exited(pid):
+    """Why the server of pid is gone, from the kernel's log or its own.
+
+    ./start leaves the server to init, so its exit status is not known here.
+    """
+    for cmd in (["dmesg"], ["journalctl", "-k", "-q", "--no-pager"]):
+        try:
+            out = run(cmd, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for line in reversed(out.stdout.splitlines()):
+            if re.search(r"Killed process %d\b|oom-kill:.*\bpid=%d\b" % (pid, pid), line):
+                return "the server (pid %d) was killed by the kernel for running out of memory: %s" % (
+                    pid, line.strip())
+    try:
+        with open("server.log", errors="replace") as f:
+            lines = [l.strip() for l in f.readlines()[-20:] if l.strip()]
+    except OSError:
+        lines = []
+    return "the server (pid %d) exited during the query%s" % (
+        pid, "; its log ends: %s" % lines[-1][:300] if lines else "")
+
+
+def drop_caches(result):
+    """Drops the page cache on Linux; elsewhere says that it cannot, once."""
+    if platform.system() == "Linux":
+        run(["sync"])
+        if os.geteuid() == 0:
+            try:
+                with open("/proc/sys/vm/drop_caches", "w") as f:
+                    f.write("3\n")
+                return
+            except OSError as e:
+                reason = "writing /proc/sys/vm/drop_caches failed: %s" % e
+        else:
+            out = run(["sudo", "-n", "tee", "/proc/sys/vm/drop_caches"], input="3\n", capture_output=True)
+            if out.returncode == 0:
+                return
+            reason = "dropping the page cache failed: %s" % out.stderr.strip()
+    else:
+        reason = "the page cache cannot be dropped on %s" % platform.system()
+    note = "cold attempts ran without dropping the page cache (%s)" % reason
+    if note not in result.notes:
+        say("WARNING: " + note)
+        result.notes.append(note)
+
+
+def wait_check(up, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        ok = run(["./check"], capture_output=True).returncode == 0
+        if ok == up:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def restart(result):
+    run(["./stop"], capture_output=True)
+    wait_check(False, 60)
+    drop_caches(result)
+    run(["./start"], capture_output=True)
+    if not wait_check(True, 600):
+        raise RuntimeError("LynxDB did not answer ./check within 600 s of ./start")
+
+
+def query(text, timeout):
+    """Seconds and the answer of one attempt, or None and the error.
+
+    ./query runs in a session of its own, so that curl is killed with it when
+    the attempt runs longer than timeout.
+    """
+    p = subprocess.Popen(["./query"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        stdout, stderr = p.communicate(text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return None, "timed out after %d s" % timeout
+    times = [l for l in stderr.splitlines() if re.fullmatch(r"[0-9]+(\.[0-9]+)?", l.strip())]
+    if p.returncode != 0 or not times:
+        lines = [l for l in stderr.splitlines() if l.strip()]
+        return None, lines[-1] if lines else "./query exited with status %d" % p.returncode
+    return float(times[-1]), json.loads(stdout)
+
+
+def main():
+    scale = os.environ.get("NSOP_SCALE", "")
+    if scale not in SCALES:
+        refuse("scale %r is not one of %s" % (scale, ", ".join(SCALES)))
+    files = SCALES[scale]
+    rows = files * 1_000_000
+    if os.environ.get("NSOP_SCALE_ROWS") and int(os.environ["NSOP_SCALE_ROWS"]) != rows:
+        refuse("scale %s has %d rows here, nsop.yaml says %s" % (scale, rows, os.environ["NSOP_SCALE_ROWS"]))
+    texts = [l.strip() for l in open("queries/lynxdb.ppl") if l.strip()]
+    keys = [k for k in os.environ.get("NSOP_QUERIES", "").split(",") if k]
+    for k in keys:
+        if not re.fullmatch(r"q[1-9][0-9]*", k) or int(k[1:]) > len(texts):
+            refuse("query %r is not one of q1 to q%d" % (k, len(texts)))
+    reference = {}
+    if os.path.exists("answers/%s.json" % scale):
+        with open("answers/%s.json" % scale) as f:
+            reference = json.load(f)["queries"]
+    # As the driver's BENCH_QUERY_TIMEOUT, at most the server's
+    # query.sync_timeout of an hour, after which it answers with a job handle.
+    timeout = int(os.environ.get("LYNXDB_QUERY_TIMEOUT") or 3600)
+    data_dir = os.path.abspath(os.environ.get("BENCH_DATA_DIR", "/data/bluesky"))
+    store_dir = os.path.abspath(os.environ.get("LYNXDB_DATA_DIR", "lynxdb-data"))
+    result = Result(os.path.join(os.environ["NSOP_OUT"], "result.json"))
+    deadline = None
+    if os.environ.get("NSOP_TIMEOUT"):
+        deadline = time.time() + float(os.environ["NSOP_TIMEOUT"])
+        say("deadline %s, NSOP_TIMEOUT %s s from now" % (
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline)), os.environ["NSOP_TIMEOUT"]))
+
+    signal.signal(signal.SIGTERM, stop_on)
+    signal.signal(signal.SIGINT, stop_on)
+    started = False
+    try:
+        if os.environ.get("NSOP_BINARY"):
+            if os.path.lexists("lynxdb"):
+                os.remove("lynxdb")
+            os.symlink(os.environ["NSOP_BINARY"], "lynxdb")
+        elif not os.path.exists("lynxdb"):
+            refuse("no LynxDB binary: give one with nsop suite run --binary")
+        version, commit = binary_version()
+        result.doc["system"] = {"version": version}
+        say("LynxDB %s, commit %s; scale %s, %d files, query timeout %d s" % (version, commit, scale, files, timeout))
+
+        disk_needed(data_dir, store_dir, files)
+        download(data_dir, files)
+
+        env = dict(os.environ, BENCH_DATA_DIR=data_dir, BENCH_FILES=str(files), LYNXDB_DATA_DIR=store_dir)
+        os.environ.update(LYNXDB_DATA_DIR=store_dir)
+        say("loading %d files" % files)
+        started = True
+        t0 = time.time()
+        load = run(["./load"], env=env)
+        run(["sync"])
+        seconds = round(time.time() - t0, 3)
+        if load.returncode != 0:
+            raise RuntimeError("./load failed with status %d" % load.returncode)
+        count = run(["./count"], capture_output=True)
+        if count.returncode != 0 or not count.stdout.strip().isdigit():
+            raise RuntimeError("./count failed: %s" % (count.stderr.strip() or count.stdout.strip()))
+        held = int(count.stdout.strip())
+        size = int(run(["./data-size"], capture_output=True, check=True).stdout.strip())
+        result.doc["load"] = {"seconds": seconds, "rows": held}
+        result.doc["storage"] = {"bytes": size}
+        with open("load.log") as f:
+            failed = sum(json.loads(l).get("failed", 0) for l in f if l.strip())
+        if failed:
+            result.notes.append("the load refused %d lines that are not JSON objects LynxDB takes" % failed)
+        if held != rows:
+            result.notes.append("LynxDB holds %d documents of the %d lines of the dataset" % (held, rows))
+        say("loaded %d documents in %.1f s, %d bytes; %d lines refused" % (held, seconds, size, failed))
+        result.write()
+
+        for key in keys:
+            if deadline is not None and time.time() >= deadline:
+                raise RuntimeError("NSOP_TIMEOUT of %s s passed before %s" % (os.environ["NSOP_TIMEOUT"], key))
+            text = texts[int(key[1:]) - 1]
+            restart(result)
+            pid = server_pid()
+            times, errors, answer, exited = [], [], None, None
+            for _ in range(TRIES):
+                if exited:
+                    # As ../lib/benchmark-common.sh: the attempts after the
+                    # server exited or a timeout fail, and the next query
+                    # restarts the server.
+                    times.append(None)
+                    continue
+                seconds, got = query(text, timeout)
+                times.append(seconds)
+                if seconds is not None:
+                    answer = got
+                elif pid and not alive(pid):
+                    exited = why_exited(pid)
+                    errors.append(exited)
+                else:
+                    errors.append(got)
+                    if got.startswith("timed out"):
+                        exited = got
+            entry = {"key": key, "cold": times[:1], "hot": times[1:]}
+            summary = "%s: cold %s, hot %s" % (key, *[" ".join("%.3f" % t if t is not None else "null" for t in ts)
+                                                     for ts in (times[:1], times[1:])])
+            if answer is None:
+                entry["error"] = exited or errors[0]
+                summary += ", error: %s" % entry["error"]
+            else:
+                entry["answer"] = {"rows": len(answer["data"]["rows"])}
+                summary += ", %d rows" % entry["answer"]["rows"]
+                spec = reference.get(key)
+                if spec:
+                    problem = compare.check(spec, answer)
+                    entry["answer"]["check"] = "mismatch" if problem else "match"
+                    summary += ", mismatch: %s" % problem if problem else ", match"
+                if errors:
+                    partly = "%s: %d of %d attempts failed: %s" % (key, times.count(None), TRIES, exited or errors[0])
+                    result.notes.append(partly)
+                    summary += " (%s)" % partly
+            result.doc["queries"].append(entry)
+            result.write()
+            say(summary)
+        return 0
+    except Stopped as e:
+        say("stopped by signal %d; result.json holds %d queries" % (e.signum, len(result.doc["queries"])))
+        return 128 + e.signum
+    except Exception as e:
+        result.doc["failure"] = str(e).splitlines()[0] if str(e) else type(e).__name__
+        print("harness: FAILED: %s" % result.doc["failure"], file=sys.stderr, flush=True)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if started:
+            run(["./stop"])
+        if "load" in result.doc or "failure" in result.doc:
+            result.write()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
