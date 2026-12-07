@@ -3,7 +3,7 @@ set -e
 
 # Idempotent: start from an empty data directory.
 ./stop
-rm -rf lynxdb-data
+rm -rf "${LYNXDB_DATA_DIR:-lynxdb-data}"
 ./start
 for i in $(seq 1 300); do
     ./check >/dev/null 2>&1 && break
@@ -14,7 +14,7 @@ done
 # The physical design of the index, declared when it is created, as the load
 # of ClickHouse creates its table with ORDER BY.
 response=$(curl -sS -w '\n%{http_code}' -X PUT -H 'Content-Type: application/json' \
-    --data-binary @index.json 'http://127.0.0.1:3100/api/v1/indexes/bluesky')
+    --data-binary @index.json "http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/indexes/bluesky")
 code=$(tail -n1 <<< "${response}")
 if [ "${code}" != 200 ] && [ "${code}" != 201 ]; then
     echo "load: creating the index failed with HTTP ${code}: $(sed '$d' <<< "${response}")" >&2
@@ -33,7 +33,7 @@ fi
 # no faster (see README.md). /api/v1/ingest counts a line that is not a JSON
 # object as failed (a few documents longer than 64 KiB are split into two lines
 # in the dataset; see README.md). load.log gets the response for every file.
-URL='http://127.0.0.1:3100/api/v1/ingest?index=bluesky'
+URL="http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/ingest?index=bluesky"
 printf '%s\n' "${files[@]:0:${BENCH_FILES}}" \
     | xargs -P 16 -I '{}' bash -c 'set -o pipefail
         response=$(gzip -dc "$1" | curl -sS --fail-with-body -T - -X POST "$2") \
@@ -42,7 +42,7 @@ printf '%s\n' "${files[@]:0:${BENCH_FILES}}" \
     > load.log
 
 # A stats request writes the buffered events to disk first.
-events=$(curl -sS --fail 'http://127.0.0.1:3100/api/v1/stats' \
+events=$(curl -sS --fail "http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/stats" \
     | jq -e '.data.indexes[] | select(.name == "bluesky") | .events')
 accepted=$(jq -s 'map(.accepted) | add' load.log)
 if [ "${events}" != "${accepted}" ]; then
@@ -55,7 +55,7 @@ echo "load: ${accepted} events from $(wc -l < load.log | tr -d ' ') files, $(jq 
 # OpenSearch end with a force merge, so that the queries run with no merge in
 # flight. LYNXDB_LOAD_WAIT_MERGES=no leaves the merges to the background.
 [ "${LYNXDB_LOAD_WAIT_MERGES:-yes}" = "yes" ] || exit 0
-response=$(curl -sS -w '\n%{http_code}' -X POST 'http://127.0.0.1:3100/api/v1/indexes/bluesky/compact')
+response=$(curl -sS -w '\n%{http_code}' -X POST "http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/indexes/bluesky/compact")
 code=$(tail -n1 <<< "${response}")
 if [ "${code}" != 200 ]; then
     echo "load: compact failed with HTTP ${code}: $(sed '$d' <<< "${response}")" >&2

@@ -11,7 +11,7 @@ out=$(mktemp /var/tmp/lynxdb-query.XXXXXX)
 trap 'rm -f "${out}"' EXIT
 
 written=$(curl -sS -o "${out}" -w '%{http_code} %{time_total}' \
-    -G 'http://127.0.0.1:3100/api/v1/query' --data-urlencode "q=${query}")
+    -G "http://127.0.0.1:${LYNXDB_PORT:-3100}/api/v1/query" --data-urlencode "q=${query}")
 code=${written% *}
 time_s=${written#* }
 

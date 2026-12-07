@@ -1,0 +1,7 @@
+# What install, load and the harness leave behind.
+/lynxdb
+/lynxdb.version
+/lynxdb-data
+/load.log
+/result.json
+/__pycache__
