@@ -180,7 +180,7 @@ grey zone of a native JSON type that flattens at insertion, as for VictoriaLogs,
 Elasticsearch without `_source`, GreptimeDB and Quickwit. The JSONBench page hides
 these systems by default. In nsop LynxDB has the tag `flattened` (`../../nsop.yaml`), as
 the imported results of these systems have (see below), so that the Type filter can hide
-them, and the suite's `settings` say so.
+them.
 
 ### Queries
 
