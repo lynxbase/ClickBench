@@ -17,8 +17,8 @@ published, original.json, and is stored with nsop suite import into STORE (a
 directory or s3://bucket/prefix). With --dry-run nothing is stored.
 
 The conversion is nsop's own import of JSONBench files (docs/suites.md,
-"Import of JSONBench results") with one difference, the environment: the
-machine is recorded as the environment named 32vcpu-128gb, with 32 cores,
+"Import of JSONBench results") with two differences. retains_structure is
+also a tag, "keeps structure" or "flattened". The machine is recorded as the environment named 32vcpu-128gb, with 32 cores,
 128 GiB, linux/amd64 and no machine type, the name under which LynxDB's own
 result on m6i.8xlarge is recorded, so that nsop compares them. The note says
 the machine as published: "AWS m6i.8xlarge", and the disk where it is known:
@@ -46,6 +46,10 @@ MACHINE = "m6i.8xlarge"
 ENVIRONMENT = {"name": "32vcpu-128gb", "cores": 32, "memoryBytes": 128 << 30, "arch": "amd64"}
 RUNNER_DISK = "gp3 2000 GB, 16000 IOPS, 1000 MB/s"
 RUNNER_SINCE = "20261102"
+# The tag that carries retains_structure, so that the Type filter of the site
+# can show or hide the systems that flatten documents, as the page's toggle
+# does. The suite's own system has the tag in nsop.yaml.
+STRUCTURE_TAGS = {"yes": "keeps structure", "no": "flattened"}
 LICENSE = "CC-BY-NC-SA-4.0"
 FILE_RE = re.compile(r"^json/([^/]+)/results/(\d{8})/([^/]+\.json)$")
 NAME_RE = re.compile(r"^%s_bluesky_(\d+)m\.json$" % re.escape(MACHINE))
@@ -93,8 +97,11 @@ def convert(d, path, commit, scale_key):
     system = {"key": system_key(name), "name": name}
     if d.get("version"):
         system["version"] = d["version"]
-    if d.get("tags"):
-        system["tags"] = d["tags"]
+    tags = list(d.get("tags") or [])
+    if d.get("retains_structure") in STRUCTURE_TAGS:
+        tags.append(STRUCTURE_TAGS[d["retains_structure"]])
+    if tags:
+        system["tags"] = tags
     for field, key in (("proprietary", "proprietary"), ("retains_structure", "retainsStructure")):
         if yes_no(d.get(field)) is not None:
             system[key] = yes_no(d[field])

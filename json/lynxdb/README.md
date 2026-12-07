@@ -248,7 +248,9 @@ which the page does not show, the files of other machines, and `json/lynxdb`. It
 converts each file as `nsop suite import --format jsonbench` does, keeps it as
 `original.json`, links it and the system's directory at the commit read, with the
 licence CC BY-NC-SA 4.0, and stores it with `nsop suite import`; a file stored already
-is skipped. The one difference to nsop's own import is the environment: the machine is
+is skipped. Two things differ from nsop's own import. `retains_structure` is also a tag,
+`keeps structure` or `flattened`, which LynxDB has too, so that the site's Type filter
+can hide the systems that flatten documents as the JSONBench page does. The machine is
 the environment named `32vcpu-128gb` (32 cores, 128 GiB, linux/amd64, no machine type),
 under which LynxDB's own result on m6i.8xlarge is recorded, so that nsop compares them,
 with the note "AWS m6i.8xlarge" and the disk where it is known: the runs since
