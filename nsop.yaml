@@ -177,6 +177,8 @@ suites:
     command: [./nsop-harness]
     timeout: 12h
     default-scale: 1000m
+    # Score as JSONBench's page (json/index.html) does.
+    scoring: jsonbench
 
     # The first N of the 1000 files of one million lines each.
     scales:
