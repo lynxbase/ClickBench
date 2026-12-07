@@ -54,7 +54,7 @@ rm -rf "${DIR}/data"
 if [ -f "${out}/result.json" ]; then
     nsop suite check "${out}/result.json" || fail "nsop suite check of the result"
     jq -r '"status \(.status), \(.load.rows) rows loaded in \(.load.seconds) s, \(.storage.bytes) bytes"' "${out}/result.json"
-    declared=$(grep -c '^      - key: q' ../nsop.yaml)
+    declared=$(awk '/^  - key: / { on = ($3 == "clickbench") } on && /^      - key: q/ { n++ } END { print n }' ../nsop.yaml)
     measured=$(jq '[.queries[] | select(([.cold[], .hot[]] | all(. != null)) and .error == null)] | length' "${out}/result.json")
     matched=$(jq '[.queries[] | select(.answer.check == "match")] | length' "${out}/result.json")
     echo "test: ${measured} of ${declared} queries measured in every attempt, ${matched} answers match the reference"
