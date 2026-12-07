@@ -1,7 +1,7 @@
 source=hits | stats count()
 source=hits | where AdvEngineID != 0 | stats count()
 source=hits | stats sum(AdvEngineID), count(), avg(ResolutionWidth)
-source=hits | stats avg(cast(UserID as double))
+source=hits | stats avg(UserID)
 source=hits | stats distinct_count(UserID)
 source=hits | stats distinct_count(SearchPhrase)
 source=hits | stats min(EventDate), max(EventDate) | eval `min(EventDate)` = strftime(`min(EventDate)` * 86400, '%Y-%m-%d'), `max(EventDate)` = strftime(`max(EventDate)` * 86400, '%Y-%m-%d')

@@ -82,8 +82,6 @@ The texts compute what `../clickhouse/queries.sql` computes. Where PPL differs:
   Q28 and Q29 add, to the characters, one for each character from U+0080, one more for
   each from U+0800 and one more for each from U+10000, counted with `regexp_replace`:
   the UTF-8 length of a valid string.
-- `avg(UserID)` sums in a 64-bit integer, which overflows on these IDs, so Q4 casts to a
-  double first, as ClickHouse's `avg` computes in floating point.
 - `COUNT(DISTINCT x)` is `distinct_count(x)`, which is exact, as ClickHouse's
   `uniqExact`: in 26.12.2.9 both of its executors, over the columns and over rows, keep
   a set of 128-bit hashes of the values, whatever the number of values, parts or
