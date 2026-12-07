@@ -33,8 +33,8 @@ The load reads the partitioned Parquet files, `hits_0.parquet` to `hits_99.parqu
   `hits.json.gz` and `hits.tsv.gz` start with; it is the slice that the test loads.
 - ClickHouse's entry loads the same files.
 
-On an Apple M4 Pro (12 cores), `load` takes 1.4 s for the first file, which then takes
-111,561,773 bytes, and 14.4 s for 12 copies of it, 12 at once.
+On an Apple M4 Pro (12 cores), `load` takes 1.9 s for the first file, which then takes
+118,345,593 bytes, and 19.7 s for 12 copies of it, 12 at once.
 
 The load counts what the server accepted, failed and dropped as expired per file in
 `load.log`, and fails unless the index holds every accepted row. A failed request fails
