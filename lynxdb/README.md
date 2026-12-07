@@ -76,8 +76,6 @@ of the request as curl measures it; the server's own time goes to standard error
 
 The texts compute what `../clickhouse/queries.sql` computes. Where PPL differs:
 
-- LynxDB's `LIKE` ignores case; ClickHouse's does not, so Q21 to Q24 use
-  `like(field, pattern, true)`, the case-sensitive form.
 - ClickHouse's `length` counts bytes, LynxDB's characters, and LynxDB has no byte length.
   Q28 and Q29 add, to the characters, one for each character from U+0080, one more for
   each from U+0800 and one more for each from U+10000, counted with `regexp_replace`:

@@ -18,10 +18,10 @@ source=hits | stats count() as c by UserID, SearchPhrase | sort - c | head 10 | 
 source=hits | stats count() as c by UserID, SearchPhrase | head 10 | fields UserID, SearchPhrase, c
 source=hits | eval m = minute(_time) | stats count() as c by UserID, m, SearchPhrase | sort - c | head 10 | fields UserID, m, SearchPhrase, c
 source=hits | where UserID = 435090932899640449 | fields UserID
-source=hits | where like(URL, '%google%', true) | stats count()
-source=hits | where like(URL, '%google%', true) and SearchPhrase != '' | stats min(URL), count() as c by SearchPhrase | sort - c | head 10 | fields SearchPhrase, `min(URL)`, c
-source=hits | where like(Title, '%Google%', true) and not like(URL, '%.google.%', true) and SearchPhrase != '' | stats min(URL), min(Title), count() as c, distinct_count(UserID) by SearchPhrase | sort - c | head 10 | fields SearchPhrase, `min(URL)`, `min(Title)`, c, `distinct_count(UserID)`
-source=hits | where like(URL, '%google%', true) | sort _time | head 10 | eval EventDate = strftime(EventDate * 86400, '%Y-%m-%d'), EventTime = strftime(EventTime, '%Y-%m-%d %H:%M:%S'), ClientEventTime = strftime(ClientEventTime, '%Y-%m-%d %H:%M:%S'), LocalEventTime = strftime(LocalEventTime, '%Y-%m-%d %H:%M:%S')
+source=hits | where like(URL, '%google%') | stats count()
+source=hits | where like(URL, '%google%') and SearchPhrase != '' | stats min(URL), count() as c by SearchPhrase | sort - c | head 10 | fields SearchPhrase, `min(URL)`, c
+source=hits | where like(Title, '%Google%') and not like(URL, '%.google.%') and SearchPhrase != '' | stats min(URL), min(Title), count() as c, distinct_count(UserID) by SearchPhrase | sort - c | head 10 | fields SearchPhrase, `min(URL)`, `min(Title)`, c, `distinct_count(UserID)`
+source=hits | where like(URL, '%google%') | sort _time | head 10 | eval EventDate = strftime(EventDate * 86400, '%Y-%m-%d'), EventTime = strftime(EventTime, '%Y-%m-%d %H:%M:%S'), ClientEventTime = strftime(ClientEventTime, '%Y-%m-%d %H:%M:%S'), LocalEventTime = strftime(LocalEventTime, '%Y-%m-%d %H:%M:%S')
 source=hits | where SearchPhrase != '' | sort _time | head 10 | fields SearchPhrase
 source=hits | where SearchPhrase != '' | sort SearchPhrase | head 10 | fields SearchPhrase
 source=hits | where SearchPhrase != '' | sort _time, SearchPhrase | head 10 | fields SearchPhrase
