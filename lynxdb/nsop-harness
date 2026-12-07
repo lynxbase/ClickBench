@@ -45,9 +45,9 @@ SCALES = {"1m": (1, 1_000_000), "100m": (100, 99_997_497)}
 URL = "https://datasets.clickhouse.com/hits_compatible/athena_partitioned/hits_{}.parquet"
 # Bytes of the files of each scale: hits_0.parquet, and all 100.
 PARQUET_BYTES = {1: 122_446_530, 100: 14_737_666_736}
-# Bytes that LynxDB stores per row of hits after the load: 111,561,773 for
+# Bytes that LynxDB stores per row of hits after the load: 118,345,593 for
 # the first file.
-STORED_PER_ROW = 112
+STORED_PER_ROW = 119
 # More than the largest file, whose request body the server buffers on disk.
 BODY_BYTES = 170_000_000
 TRIES = 3

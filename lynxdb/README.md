@@ -139,8 +139,8 @@ with the last line of `server.log`. As the driver records them, the attempts aft
 server has exited are failed too, and the next query starts it again. The harness stops
 with a `failure` when `NSOP_TIMEOUT` has passed before a query.
 
-At its peak the run at `100m` needs about 44 GB of free disk on a machine with 16 cores:
-the 100 files (14.7 GB), the parts (about 11.2 GB), as much again for a merge that
+At its peak the run at `100m` needs about 45 GB of free disk on a machine with 16 cores:
+the 100 files (14.7 GB), the parts (about 11.9 GB), as much again for a merge that
 rewrites all of them before it removes them, and the 16 request bodies (up to 170 MB
 each) that the server buffers on disk while the files load, plus a tenth. The harness
 counts this for the file systems of `LYNXDB_HITS_DIR` and `LYNXDB_DATA_DIR`, leaving out
