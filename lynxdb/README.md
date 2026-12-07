@@ -76,10 +76,8 @@ of the request as curl measures it; the server's own time goes to standard error
 
 The texts compute what `../clickhouse/queries.sql` computes. Where PPL differs:
 
-- ClickHouse's `length` counts bytes, LynxDB's characters, and LynxDB has no byte length.
-  Q28 and Q29 add, to the characters, one for each character from U+0080, one more for
-  each from U+0800 and one more for each from U+10000, counted with `regexp_replace`:
-  the UTF-8 length of a valid string.
+- ClickHouse's `length` counts bytes, LynxDB's characters, so Q28 and Q29 use
+  `octet_length`, which counts the bytes of the UTF-8 text.
 - `COUNT(DISTINCT x)` is `distinct_count(x)`, which is exact, as ClickHouse's
   `uniqExact`: in 26.12.2.9 both of its executors, over the columns and over rows, keep
   a set of 128-bit hashes of the values, whatever the number of values, parts or
