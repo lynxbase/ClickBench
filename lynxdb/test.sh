@@ -12,8 +12,7 @@
 #                default /var/tmp/lynxdb-clickbench-test
 # TEST_REF       the revision of this repository to run; default the branch
 #                checked out. nsop clones it, so the changes must be committed.
-# LYNXDB_PORT and LYNXDB_INGEST_OTLP_HTTP_LISTEN move the server's listeners,
-# as for the other scripts.
+# LYNXDB_PORT moves the server's listener, as for the other scripts.
 set -e -o pipefail
 
 cd "$(dirname "$0")"

@@ -79,11 +79,9 @@ The texts compute what `../clickhouse/queries.sql` computes. Where PPL differs:
 - ClickHouse's `length` counts bytes, LynxDB's characters, so Q28 and Q29 use
   `octet_length`, which counts the bytes of the UTF-8 text.
 - `COUNT(DISTINCT x)` is `distinct_count(x)`, which is exact, as ClickHouse's
-  `uniqExact`: in 26.12.2.9 both of its executors, over the columns and over rows, keep
-  a set of 128-bit hashes of the values, whatever the number of values, parts or
-  partitions; only `distinct_count_approx` estimates. The note of the PPL docs that
-  `distinct_count` is estimated beyond 10,000 values per group does not hold for this
-  release.
+  `uniqExact`: both of its executors, over the columns and over rows, keep a set of
+  128-bit hashes of the values, whatever the number of values, parts or partitions;
+  only `distinct_count_approx` estimates.
 - `LIMIT 10 OFFSET n` is `head 10 from n`; `fields` puts the columns in the order of the
   select list.
 
@@ -149,9 +147,8 @@ counts this for the file systems of `LYNXDB_HITS_DIR` and `LYNXDB_DATA_DIR`, lea
 the files already downloaded, and refuses the run (exit status 2) when one has less
 free.
 
-`LYNXDB_PORT` (default 3100), `LYNXDB_DATA_DIR` (default `lynxdb-data`) and the server's
-own variables, such as `LYNXDB_INGEST_OTLP_HTTP_LISTEN` (default `localhost:4318`), move
-what the server uses; `LYNXDB_LOAD_JOBS` sets the files loaded at once. By default
+`LYNXDB_PORT` (default 3100, the server's only listener) and `LYNXDB_DATA_DIR` (default
+`lynxdb-data`) move what the server uses; `LYNXDB_LOAD_JOBS` sets the files loaded at once. By default
 `load` and the harness load one file per core and per 4 GiB of memory, at least one: 16
 on a machine of 16 cores and 128 GiB, 7 on one of 16 cores and 31 GiB. A file being
 loaded takes up to about 2 GB of the server's memory (16 at once reached 29.4 GB and
