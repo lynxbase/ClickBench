@@ -20,6 +20,8 @@ suites:
     command: [./nsop-harness]
     timeout: 12h
     default-scale: 100m
+    # Score as ClickBench's page does.
+    scoring: clickbench
 
     # 1m is the first of the 100 Parquet files, for tests.
     scales:
