@@ -7,3 +7,4 @@ ingest:
 
 query:
   sync_timeout: 1h
+  result_cache_bytes: 0
