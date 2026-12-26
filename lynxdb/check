@@ -1,5 +1,8 @@
 #!/bin/bash
 set -e
 
-# The server opens its indexes before it listens.
-curl -sSf "http://127.0.0.1:${LYNXDB_PORT:-3100}/health" >/dev/null
+# Wait for /ready (HTTP 200 once indexes finish opening); fall back to /health on older binaries without /ready.
+code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${LYNXDB_PORT:-3100}/ready")
+[ "$code" = 200 ] && exit 0
+[ "$code" = 404 ] && exec curl -sSf --max-time 3 "http://127.0.0.1:${LYNXDB_PORT:-3100}/health" >/dev/null
+exit 1
