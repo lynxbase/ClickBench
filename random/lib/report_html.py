@@ -92,10 +92,20 @@ PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+    // Apply the theme before the first paint, without waiting for the benchmark data.
+    const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+    let savedTheme;
+    try { savedTheme = localStorage.getItem("theme"); } catch {}
+    if (savedTheme != "light" && savedTheme != "dark") savedTheme = null;
+    document.documentElement.dataset.theme = savedTheme ?? (systemTheme.matches ? "dark" : "light");
+</script>
 <title>Randomized ClickBench: __TITLE__</title>
 <style>
 /* The style of the ClickBench page (index.html). */
 :root {
+    color-scheme: light;
     --color: black; --title-color: black; --background-color: white;
     --link-color: #08F; --link-hover-color: #F40;
     --selector-text-color: black; --selector-active-text-color: black;
@@ -112,6 +122,7 @@ PAGE = r"""<!DOCTYPE html>
     --rule-color: #DDD;
 }
 [data-theme="dark"] {
+    color-scheme: dark;
     --color: #CCC; --title-color: white; --background-color: #04293A;
     --link-color: #8CF; --link-hover-color: #FFF;
     --selector-text-color: white; --selector-background-color: #444;
@@ -157,7 +168,10 @@ th { padding-bottom: 0.5rem; }
 #details td.details-query { text-align: left; position: sticky; left: 0; background-color: var(--background-color); }
 .shadow:hover { box-shadow: 0 0 1rem var(--shadow-color); position: relative; }
 #tip { position: fixed; pointer-events: none; display: none; background-color: var(--tooltip-background-color); color: var(--tooltip-text-color); box-shadow: 0 0 1rem var(--shadow-color); padding: 0.5rem 0.75rem; border-radius: 0.5rem; z-index: 2; max-width: 40rem; font-size: 90%; white-space: pre-wrap; font-family: monospace; }
-.theme-switch { position: absolute; top: 1rem; right: 3%; }
+#theme { float: right; position: relative; z-index: 1; font: inherit; width: 2rem; height: 2rem; padding: 0; border: none;
+  background: none; color: inherit; cursor: pointer; user-select: none; }
+#theme:focus-visible { outline: 2px solid var(--link-color); outline-offset: 2px; }
+[data-theme="light"] #toggle-light, [data-theme="dark"] #toggle-dark { display: none; }
 .query-block { padding: 0.5rem 0; border-top: 1px solid var(--highlight-color); }
 .query-block h3 { margin: 0.5rem 0; }
 pre { background: var(--code-background); padding: 0.5rem; border-radius: 0.5rem; white-space: pre-wrap; word-break: break-word; max-height: 20rem; overflow: auto; }
@@ -190,7 +204,7 @@ footer { padding: 2rem 0; }
 </style>
 </head>
 <body>
-<div class="theme-switch"><a class="selector" id="toggle-light">Light</a><a class="selector" id="toggle-dark">Dark</a></div>
+<button type="button" id="theme" title="Switch the color theme" aria-label="Switch the color theme"><span id="toggle-dark">🌘</span><span id="toggle-light">☀️</span></button>
 <div class="stick-left">
 <h1>Randomized ClickBench</h1>
 <p class="intro" id="intro"></p>
@@ -209,7 +223,7 @@ footer { padding: 2rem 0; }
 <p class="intro muted">The average time of the runs of every query and its ratio to the best system's average; a failed run counts as 5× the slowest correct run of the query. Hover over a cell for the runs; click a query for its SQL, the translations and the outputs.</p></div>
 <table id="details"><thead><tr id="details_head"></tr></thead><tbody id="details_body"></tbody></table>
 <div class="stick-left"><h2>Production and Challenger Requirements</h2>
-<p class="intro muted">Two requirements of the Production category of ClickBench are checked by changing the queries: "changing benchmark queries does not lead to crashes or deadlocks" (no restarts of the system, no executions that lost the server, no timeouts) and "changing benchmark queries does not widen the performance gap to the baseline by more than two times compared to ClickHouse" (the gap to ClickHouse on these queries, the geomean of the ratios of the average times, over the gap of the hot runs in the main benchmark on the same machine). The Challenger requirement, "changing benchmark queries or data does not lead to crashes and does not widen the performance gap to the baseline by more than ten times compared to ClickHouse", is checked the same way, without the timeouts and with a widening of at most 10. The level is the highest category whose requirements the system passes; a system in a higher category is demoted.</p>
+<p class="intro muted">Two requirements of the Production category of ClickBench are checked by changing the queries: "changing benchmark queries does not lead to crashes or deadlocks" (no restarts of the system, no executions that lost the server, no timeouts) and "changing benchmark queries does not widen the performance gap to the baseline by more than two times compared to ClickHouse" (the gap to ClickHouse on these queries, the geomean of the ratios of the average times, over the gap of the hot runs in the main benchmark on the same machine). The Challenger requirement, "changing benchmark queries or data does not lead to crashes and does not widen the performance gap to the baseline by more than ten times compared to ClickHouse", is checked the same way, without the timeouts and with a widening of at most 10. The level is the highest category whose requirements the system passes; a system in a higher category is demoted. The gaps are measured to the <code>clickhouse</code> entry of the group; a group without it is compared with its only other entry of ClickHouse. Without a gap to compare, the widening is not measured, and a system that did not crash has no level.</p>
 <div id="production"></div></div>
 <div class="stick-left"><h2>Queries</h2></div>
 <div class="stick-left" id="queries"></div>
@@ -462,7 +476,8 @@ function renderProduction() {
             const badge = v.demote ? el("span", { class: "prod-badge prod-demote" }, "▼ demote to " + v.level)
                 : v.level === "production" ? el("span", { class: "prod-badge prod-pass" }, "✓ production")
                 : v.level === "challenger" ? el("span", { class: "prod-badge prod-mid" }, "◐ challenger")
-                : el("span", { class: "prod-badge prod-fail" }, "✗ enthusiast");
+                : v.level === "enthusiast" ? el("span", { class: "prod-badge prod-fail" }, "✗ enthusiast")
+                : el("span", { class: "prod-badge prod-mid" }, "– not assessed");
             const reason = v.reasons.join("; ");
             const verdict = el("td", { class: "prod-verdict prod-group-start" }, el("div", { class: "prod-verdict-line" }, badge,
                 reason ? el("div", { class: "prod-reason", title: reason }, reason) : null));
@@ -485,11 +500,20 @@ function renderProduction() {
 }
 renderProduction();
 
-let theme = window.localStorage.getItem("theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-function setTheme(t) { theme = t; document.documentElement.setAttribute("data-theme", t); window.localStorage.setItem("theme", t); render(); }
-document.getElementById("toggle-light").addEventListener("click", () => setTheme("light"));
-document.getElementById("toggle-dark").addEventListener("click", () => setTheme("dark"));
-document.documentElement.setAttribute("data-theme", theme);
+if (!savedTheme) {
+    systemTheme.onchange = e => {
+        document.documentElement.dataset.theme = e.matches ? "dark" : "light";
+        render();
+    };
+}
+
+document.getElementById("theme").addEventListener("click", () => {
+    systemTheme.onchange = null;
+    const theme = document.documentElement.dataset.theme == "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("theme", theme); } catch {}
+    render();
+});
 render();
 </script>
 </body>

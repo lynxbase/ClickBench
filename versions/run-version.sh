@@ -56,13 +56,14 @@ mkdir -p "${HERE}/logs"
 # Datasets => "table:file" pairs to create+load. A file is a path under DATA, or a glob
 # of several files that are concatenated into one INSERT (see data_files). Files named
 # *.native.zst hold Native data; *.json.gz hold JSON documents, one per line.
+source "${HERE}/compatibility.sh"
+source "${HERE}/tpcds.sh"
 declare -A TABLES=(
     [hits]="hits:hits.native.zst"
     [ssb]="lineorder_flat:ssb.native.zst"
     [mgbench]="logs1:mgbench1.native.zst logs2:mgbench2.native.zst logs3:mgbench3.native.zst"
     [taxi]="trips:taxi.native.zst"
     [tpch]="nation:tpch_nation.native.zst region:tpch_region.native.zst part:tpch_part.native.zst supplier:tpch_supplier.native.zst partsupp:tpch_partsupp.native.zst customer:tpch_customer.native.zst orders:tpch_orders.native.zst lineitem:tpch_lineitem.native.zst"
-    [tpcds]="call_center:tpcds_call_center.native.zst catalog_page:tpcds_catalog_page.native.zst catalog_returns:tpcds_catalog_returns.native.zst catalog_sales:tpcds_catalog_sales.native.zst customer_address:tpcds_customer_address.native.zst customer_demographics:tpcds_customer_demographics.native.zst customer:tpcds_customer.native.zst date_dim:tpcds_date_dim.native.zst household_demographics:tpcds_household_demographics.native.zst income_band:tpcds_income_band.native.zst inventory:tpcds_inventory.native.zst item:tpcds_item.native.zst promotion:tpcds_promotion.native.zst reason:tpcds_reason.native.zst ship_mode:tpcds_ship_mode.native.zst store_returns:tpcds_store_returns.native.zst store_sales:tpcds_store_sales.native.zst store:tpcds_store.native.zst time_dim:tpcds_time_dim.native.zst warehouse:tpcds_warehouse.native.zst web_page:tpcds_web_page.native.zst web_returns:tpcds_web_returns.native.zst web_sales:tpcds_web_sales.native.zst web_site:tpcds_web_site.native.zst"
     [coffeeshop]="fact_sales:coffeeshop_fact_sales.native.zst dim_locations:coffeeshop_dim_locations.native.zst dim_products:coffeeshop_dim_products.native.zst"
     [ontime]="ontime:ontime.native.zst"
     [uk]="uk_price_paid:uk_price_paid.native.zst"
@@ -71,6 +72,10 @@ declare -A TABLES=(
     [jsonbench]="bluesky:bluesky/file_*.json.gz"
     [job]="aka_name:job_aka_name.native.zst aka_title:job_aka_title.native.zst cast_info:job_cast_info.native.zst char_name:job_char_name.native.zst comp_cast_type:job_comp_cast_type.native.zst company_name:job_company_name.native.zst company_type:job_company_type.native.zst complete_cast:job_complete_cast.native.zst info_type:job_info_type.native.zst keyword:job_keyword.native.zst kind_type:job_kind_type.native.zst link_type:job_link_type.native.zst movie_companies:job_movie_companies.native.zst movie_info:job_movie_info.native.zst movie_info_idx:job_movie_info_idx.native.zst movie_keyword:job_movie_keyword.native.zst movie_link:job_movie_link.native.zst name:job_name.native.zst person_info:job_person_info.native.zst role_type:job_role_type.native.zst title:job_title.native.zst"
 )
+TABLES[tpcds]=""
+for table in "${TPCDS_TABLES[@]}"; do
+    TABLES[tpcds]+=" ${table}:tpcds_${table}.native.zst"
+done
 # Query files are run (and reported) in this fixed order. Each dataset loads
 # into its own database (named after the dataset) so same-named tables (TPC-H
 # and TPC-DS both have `customer`) don't collide.
@@ -115,16 +120,26 @@ MEM_FLAG=""
 # client images ship no tzdata and otherwise fail at startup with "Could not
 # determine local time zone" (before any query runs).
 # CH_TIMEOUT (seconds), when set, wraps the client in `timeout` so a hung/slow
-# query is killed after that long (the connection drop makes the server cancel
-# it). Version-agnostic — no reliance on server-side settings that old builds
-# may lack. Left empty for load/probe/version calls.
-exec_client()    { sudo ${CH_TIMEOUT:+timeout ${CH_TIMEOUT}} docker exec -i -e HOME=/tmp -e TZ=UTC "${CONTAINER}" clickhouse client "$@"; }
-sidecar_client() { sudo ${CH_TIMEOUT:+timeout ${CH_TIMEOUT}} docker run --rm -i -e HOME=/tmp -e TZ=UTC \
+# query is given up after that long. Version-agnostic — no reliance on server-side
+# settings that old builds may lack. Left empty for load/version calls.
+# This alone does NOT end the query on the server:
+#   * in `exec` mode `timeout` terminates only the `docker exec` process, while the
+#     client inside the container keeps its connection and the server runs the query
+#     to its end;
+#   * in `sidecar` mode `docker run` passes the TERM signal on to the client, which is
+#     the first process of its container and ignores it, so `timeout` would wait for
+#     the query to end by itself. Hence KILL after CH_KILL_AFTER more seconds
+#     (`timeout -k`): that ends `docker run` (exit code 137) and leaves the client
+#     and the query running.
+# run_query therefore calls stop_timed_out_query after a timeout, see there.
+CH_KILL_AFTER=10
+exec_client()    { sudo ${CH_TIMEOUT:+timeout -k ${CH_KILL_AFTER} ${CH_TIMEOUT}} docker exec -i -e HOME=/tmp -e TZ=UTC "${CONTAINER}" clickhouse client "$@"; }
+sidecar_client() { sudo ${CH_TIMEOUT:+timeout -k ${CH_KILL_AFTER} ${CH_TIMEOUT}} docker run --rm -i -e HOME=/tmp -e TZ=UTC \
                        -v /usr/share/zoneinfo:/usr/share/zoneinfo:ro \
                        --network "container:${CONTAINER}" "${CLIENT_IMAGE}" "$@"; }
 # local provider: the installed clickhouse client (on PATH after `clickhouse install`),
 # connecting to the host server over TCP.
-local_client()   { ${CH_TIMEOUT:+timeout ${CH_TIMEOUT}} env HOME=/tmp TZ=UTC clickhouse client "$@"; }
+local_client()   { ${CH_TIMEOUT:+timeout -k ${CH_KILL_AFTER} ${CH_TIMEOUT}} env HOME=/tmp TZ=UTC clickhouse client "$@"; }
 client() {
     case "${CLIENT_MODE}" in
         local)   local_client "$@" ;;
@@ -304,6 +319,16 @@ dataset_ddl_flags() {
 #   insert_files <ds> <table> <format> <client flags> <decompress command> <file>...
 insert_files() {
     local ds="$1" table="$2" fmt="$3" flags="$4" decompress="$5" f i=0 n reader
+    local insert="INSERT INTO ${table}"
+    if uses_sql_nulls "$VERSION"; then
+        if [[ $ds == tpcds ]]; then
+            insert+=" $(tpcds_select "$table")"
+        elif [[ $ds == job ]] && job_has_note "$table"; then
+            local columns
+            columns=$(cat "${HERE}/create/schema/${table}.columns")
+            insert+=" SELECT * REPLACE (nullIf(note, '') AS note) FROM input('${columns}')"
+        fi
+    fi
     shift 5
     n=$#
     for f in "$@"; do
@@ -314,7 +339,7 @@ insert_files() {
             reader=(cat -- "${f}")
         fi
         # shellcheck disable=SC2086 # flags is a list of options, decompress a command line
-        "${reader[@]}" | ${decompress} | client --database "${ds}" ${flags} --query "INSERT INTO ${table} FORMAT ${fmt}" \
+        "${reader[@]}" | ${decompress} | client --database "${ds}" ${flags} --query "${insert} FORMAT ${fmt}" \
             || { echo "INSERT of ${f} into ${ds}.${table} failed" >&2; return 1; }
     done
 }
@@ -520,6 +545,67 @@ revive_server() {
     return 1
 }
 
+# Number of queries running on the server, not counting this probe. Prints nothing and
+# fails when it cannot be told: the oldest versions have no system.processes, and a server
+# that is out of memory or hung does not answer. The probe is counted out inside the
+# aggregate function and not by WHERE: old versions return no row at all for an aggregate
+# over an empty set, which an idle server would then look like.
+running_queries() {
+    local n
+    n=$(CH_TIMEOUT=30 client --query "SELECT sum(query NOT LIKE '%system.processes%') FROM system.processes" </dev/null 2>/dev/null | tr -d '[:space:]\r')
+    [[ "${n}" =~ ^[0-9]+$ ]] || return 1
+    echo "${n}"
+}
+# Whether running_queries works on this version. Decided once, on the idle server, by
+# run_benchmark.
+CAN_LIST_QUERIES=""
+
+# Kill the server outright, without waiting for it to shut down. The data is on disk, so
+# revive_server brings it back with the tables intact.
+kill_server() {
+    if [ -n "${LOCAL}" ]; then
+        ${SUDO} clickhouse stop --force >/dev/null 2>&1 || true
+        return 0
+    fi
+    sudo docker kill "${CONTAINER}" >/dev/null 2>&1
+    # `docker start` does nothing on a container that is still stopping: wait until it is gone.
+    sudo timeout 60 docker wait "${CONTAINER}" >/dev/null 2>&1
+    return 0
+}
+
+# Make sure that a query given up by the client's timeout does not run on the server
+# any longer. Otherwise the queries timed after it compete with it for CPU, memory and
+# disk, and their timings are wrong.
+#   1. KILL QUERY for whatever has been running for a while (the benchmark is the only
+#      user of the server, so that is the timed-out query).
+#   2. Wait up to QUERY_KILL_TIMEOUT seconds (default 60) for the server to have no
+#      running query.
+#   3. If a query is still there (a big join or sort can take long to cancel), if KILL
+#      QUERY failed (the versions before it cannot cancel at all), or if the version
+#      cannot list its queries, kill the server and start it again. Only the caches are
+#      lost, and the page cache is dropped before every query anyway.
+stop_timed_out_query() {
+    local label="$1" limit="${QUERY_KILL_TIMEOUT:-60}" t0=${SECONDS} n=""
+    if [ -n "${CAN_LIST_QUERIES}" ]; then
+        # The versions before KILL QUERY fail the statement and have no way to cancel the
+        # query: then look once whether it has ended by itself, and do not wait for it.
+        CH_TIMEOUT=30 client --query "KILL QUERY WHERE elapsed > 1" </dev/null >/dev/null 2>&1 || limit=0
+        while :; do
+            if n=$(running_queries) && [ "${n}" = 0 ]; then
+                echo "${label}: the timed-out query is off the server after $((SECONDS - t0))s" >&2
+                return 0
+            fi
+            [ $((SECONDS - t0)) -ge "${limit}" ] && break
+            sleep 1
+        done
+        echo "${label}: the timed-out query is still on the server $((SECONDS - t0))s after the timeout (running queries: ${n:-unknown}); killing and restarting the server" >&2
+    else
+        echo "${label}: ${VERSION} cannot list its running queries; killing and restarting the server" >&2
+    fi
+    kill_server
+    revive_server
+}
+
 # Report on-disk size per table: via system.parts, or (for old versions without
 # it) by measuring the data directory inside the container, following symlinks.
 report_sizes() {
@@ -587,7 +673,9 @@ dataset_supported() {
 
 # Run one query TRIES times, print a JSON array "[t1, ..., tN]" (null on error).
 # The remaining tries are skipped (recorded null) once a try either:
-#   * exceeds QUERY_TIMEOUT (default 100s) — no point re-timing a too-slow query, or
+#   * exceeds QUERY_TIMEOUT (default 100s) — no point re-timing a too-slow query; the
+#     query is then taken off the server, by a server restart if need be
+#     (stop_timed_out_query), so that it does not run next to the following queries, or
 #   * crashes the server (e.g. OOM kill) — the server is revived so later queries
 #     still run, but this query's remaining tries are abandoned.
 # A plain error while the server stays up (e.g. a feature an old version lacks)
@@ -613,13 +701,14 @@ run_query() {
                 e=$(date +%s.%N)
                 [ "${rc}" = 0 ] && res=$(awk "BEGIN{printf \"%.3f\", ${e}-${s}}")
             else
-                res=$(printf '%s' "${query}" | client --database "${QDB:-default}" --time ${MEM_FLAG} --format=Null 2>&1)
+                res=$(printf '%s' "${query}" | client --database "${QDB:-default}" --time ${MEM_FLAG} "${query_flags[@]}" --format=Null 2>&1)
                 rc=$?
             fi
             CH_TIMEOUT=""
             if [ "${rc}" = 124 ] || [ "${rc}" = 137 ]; then     # `timeout` killed it
                 [ "${logged}" = 0 ] && echo "${label}: FAILED (timeout >${QUERY_TIMEOUT:-100}s); recording null, skipping remaining tries" >&2
                 logged=1; skip_rest=1; res="null"
+                stop_timed_out_query "${label}" || true        # nothing of it may run next to the following queries
             elif [[ "${res}" =~ ^[0-9]+\.[0-9]+$ ]]; then
                 :                                               # good timing
             elif ! server_alive; then
@@ -721,12 +810,16 @@ server_version() {
 
 # Time every query and write results/<version>.json.
 run_benchmark() {
-    local ACTUAL RELEASE ds query FIRST=1 qnum=0 row QDB MINVERS mv lidx ds_loaded FULLY_LOADED=""
+    local ACTUAL RELEASE ds query FIRST=1 qnum=0 row QDB query_flags MINVERS mv lidx ds_loaded FULLY_LOADED=""
     # Detect whether this version's client understands --time (and thus --format /
     # --max_memory_usage). The oldest reconstructed clients support only basic options, so
     # run_query times them externally instead.
     if client --query "SELECT 1" --time </dev/null >/dev/null 2>&1; then CLIENT_BASIC=""; else CLIENT_BASIC=1; fi
     echo "client capabilities on ${VERSION}: $([ -n "${CLIENT_BASIC}" ] && echo 'basic (external timing)' || echo 'full (--time/--format/--max_memory_usage)')" >&2
+    # How a timed-out query gets off the server (stop_timed_out_query) depends on whether
+    # this version can list its running queries.
+    if running_queries >/dev/null; then CAN_LIST_QUERIES=1; else CAN_LIST_QUERIES=""; fi
+    echo "a timed-out query on ${VERSION} is stopped by: $([ -n "${CAN_LIST_QUERIES}" ] && echo "KILL QUERY, then a server restart if it still runs after ${QUERY_KILL_TIMEOUT:-60}s" || echo 'a server restart (the running queries cannot be listed)')" >&2
     # Raise the per-query memory limit ONLY where the effective default is 10 GB (the value
     # the old default-profile users.xml ships). Modern versions default to 0 (unlimited) and
     # spill to disk under memory pressure -- imposing a huge limit there defeats the spill.
@@ -756,6 +849,14 @@ run_benchmark() {
         echo '    "result":'
         echo '    ['
         for ds in ${QUERY_ORDER}; do
+            query_flags=()
+            if uses_sql_nulls "$VERSION"; then
+                case "$ds" in
+                    tpch) query_flags=(--join_use_nulls=1) ;;  # Q13 counts orders after a LEFT JOIN.
+                    tpcds) query_flags=(--join_use_nulls=1 --group_by_use_nulls=1 --data_type_default_nullable=1
+                                        --joined_subquery_requires_alias=0 --union_default_mode=DISTINCT --intersect_default_mode=DISTINCT) ;;
+                esac
+            fi
             QDB="${ds}"   # run this dataset's queries with its database as default
             # Skip a dataset that did not fully load: all its queries record null.
             case " ${FULLY_LOADED} " in *" ${ds} "*) ds_loaded=1 ;; *) ds_loaded=0 ;; esac
@@ -772,6 +873,13 @@ run_benchmark() {
             while IFS= read -r query <&3; do
                 [ -z "${query}" ] && continue
                 query="${query%;}"                       # strip trailing semicolon
+                # Use integer zeros in Q5 on the historical Float64 tables.
+                if [[ $ds == tpcds ]] && ! uses_sql_nulls "$VERSION"; then
+                    query=${query//"CAST(0, 'decimal(7, 2)')"/0}
+                elif [[ $ds == coffeeshop ]] && uses_sql_nulls "$VERSION"; then
+                    # Q15 has no previous profit in the first quarter of each partition.
+                    query=${query/"lagInFrame(profit)"/"lagInFrame(profit, 1, NULL)"}
+                fi
                 qnum=$((qnum + 1))
                 mv="${MINVERS[lidx]:-0}"; lidx=$((lidx + 1))
                 if [ "${ds_loaded}" = 0 ]; then

@@ -2,6 +2,8 @@
 
 https://benchmark.clickhouse.com/
 
+[How to read the results](https://benchmark.clickhouse.com/guide/) · [Try your own SQL](https://benchmark.clickhouse.com/playground/)
+
 Discussion on Hackernews: https://news.ycombinator.com/item?id=32084571
 
 ## Overview
@@ -77,7 +79,7 @@ To add a new entry, copy-paste one of the existing directories and edit the file
 
 - `benchmark.sh`: this is the main script which runs the benchmark on a fresh VM; Ubuntu 24.04 or newer should be used by default. For databases that can be installed locally, the script should be able to run in a fully automated manner so it can be used in the benchmark automation (cloud-init). It should output the results in the following format: - one or more lines `Load time: 1234` with the time in seconds; - a line `Data size: 1234567890` with the data size in bytes; the data size should include indexes and transaction logs if applicable; - 43 consecutive lines in the form of `[1.234, 5.678, 9.012],` for the runtimes of every query; - the output may include other lines with the logs, that are not used for the report. For managed databases, if the setup requires clicking in a UI, write a `README.md` instead.
 - `check`, `data-size`, `install`, `load`, `query`, `start`, `stop`: These scripts perform sub-tasks during benchmarking, see `lib/benchmark-common.sh` for an overview.
-- `template.json`: the name of the system, `proprietary`, `hardware`, `tuned`, `category` (see "System Categories" below; a new system starts as `enthusiast`), and `tags`.
+- `template.json`: the name of the system, `proprietary`, `hardware`, `tuned`, `category` (see "System Categories" below; a new system starts as `enthusiast`), and `tags`. If the `query` script starts the system for every query and takes the time around the whole run, add `"query_time_includes_startup": "yes"` (see "Caching" below).
 - `README.md`: contains comments and observations if needed. For managed databases, it can describe the setup procedure to be used instead of a shell script.
 - `create.sql`: a CREATE TABLE statement. If it's a NoSQL system, another file like `wtf.json` can be used instead.
 - `queries.sql`: contains 43 ClickBench queries to run;
@@ -171,6 +173,10 @@ We distinguish two cases:
 
 2.b) Lukewarm cold runs. Compared to true cold runs, _only_ the operating system page cache is cleared before each first run of each query. This is what was historically considered as "cold run" in ClickBench, benefiting databases with extensive internal caching. Submissions that do not restart the database _must_ set tag "no-cold" in their result file. We encourage contributors to migrate submissions from lukewarm to true cold runs.
 
+The restart before each first run takes time as well, and it is measured separately as the startup time. After the data is loaded, the shared driver (`lib/benchmark-common.sh`) starts the system three times, each time with the caches cleared, and records the median as `startup_time` in the result file. For a client-server system, it is the time from launching the server to its answer to the first check query. For a system that runs every query in a new process, it is the time from starting a process to the result of a trivial query. The value is `null` if it was not measured.
+
+The website adds the startup time to the cold runs, so it must not be a part of the query times already. The `query` script of most systems that run every query in a new process reports the time measured by the system itself (the timer of its shell, or a timer in the script that starts after the system is loaded), which does not include the startup. If the script takes the time around the whole run instead (e.g. with `time` or `date` around the command), the query times include the startup, and the system's `template.json` must say so with `"query_time_includes_startup": "yes"` (the default is `"no"`). The field applies to all the results of the system.
+
 General rules regarding caching:
 - Query result caches should be disabled.
 - Caching source data (e.g. buffer pools) is fine.
@@ -227,7 +233,9 @@ Load time can be zero for stateless query engines like `clickhouse-local` or `Am
 
 If you select "Cold Run" or "Hot Run", the aggregation across the queries is performed in the following way:
 
-1. The first run for every query is considered a Cold Run. For the Hot Run, the smaller of the 2nd and 3rd runtime is used if both runs are successful, or null if some were unsuccessful.
+1. The first run for every query, plus the startup time of the system (see "Caching"), is considered a Cold Run. For the Hot Run, the smaller of the 2nd and 3rd runtime is used if both runs are successful, or null if some were unsuccessful.
+
+The startup time is added, because a query sent to a system that is not running has to wait for it to start, and the system is restarted before the first run of every query. Nothing is added if the startup time was not measured, if the result has no true cold runs (tag "no-cold"), or if the query times of the system include the startup already (`"query_time_includes_startup": "yes"` in its `template.json`, see "Caching"). The startup time is also shown as a separate row of the detailed comparison.
 
 2. For every query, find a system that demonstrated the best (fastest) query time and use it as a baseline.
 
@@ -263,6 +271,7 @@ The "Combined" metric summarizes all the results as a weighted geometric mean wi
 
 Every system is assigned a category, set by the `category` field of its `template.json` and applied to all of its results.
 The dashboard has a "Category" selector; Enthusiast and Joke entries are hidden by default.
+Selecting Production in it selects Elite as well, because every Elite system meets the Production requirements.
 
 **Joke**:
 - cheating on benchmarks.
@@ -336,6 +345,8 @@ We also introduced the [Hardware Benchmark](https://benchmark.clickhouse.com/har
 
 In 2026, [JSONBench](https://benchmark.clickhouse.com/json/), the benchmark of data analytics on JSON documents, moved into this repository as the [`json`](json/) directory, with the same automation as ClickBench.
 
+Also in 2026, the [Time Series Benchmark](https://benchmark.clickhouse.com/timeseries/), comparing time-series ingest and PromQL across systems, moved into this repository as the [`timeseries`](timeseries/) directory.
+
 See the [changelog](CHANGELOG.md) for more details.
 
 ## Systems Included
@@ -364,7 +375,6 @@ Please help us add more systems and run the benchmarks on more types of VMs:
 - [ ] Dremio (without publishing)
 - [ ] Exasol
 - [ ] Hydrolix
-- [ ] InfluxDB
 - [ ] LocustDB
 - [ ] Manticore Search
 - [ ] MS SQL Server with Column Store Index (without publishing)
@@ -400,6 +410,12 @@ Many alternative benchmarks are applicable to OLAP DBMS with their own advantage
 https://benchmark.clickhouse.com/json/, in the [`json`](json/) directory of this repository.
 
 A benchmark for data analytics on JSON.
+
+### Time Series Benchmark
+
+https://benchmark.clickhouse.com/timeseries/, in the [`timeseries`](timeseries/) directory of this repository.
+
+A benchmark for time-series ingest (Prometheus remote write) and PromQL queries.
 
 ### Brown University Mgbench
 

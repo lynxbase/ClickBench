@@ -1,8 +1,36 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>JSONBench — a Benchmark For Data Analytics On JSON</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <script>
+        // Apply the theme before the first paint, without waiting for the benchmark data.
+        const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+        let savedTheme;
+        try { savedTheme = localStorage.getItem('theme'); } catch {}
+        if (savedTheme != 'light' && savedTheme != 'dark') savedTheme = null;
+        document.documentElement.dataset.theme = savedTheme ?? (systemTheme.matches ? 'dark' : 'light');
+    </script>
+    <title>JSONBench — JSON Analytics Database Benchmark</title>
+    <meta name="description" content="Compare native JSON support across analytical databases on up to one billion Bluesky events. Explore query timings, loading speed and storage use.">
+    <meta name="robots" content="max-image-preview:large">
+    <link rel="canonical" href="https://benchmark.clickhouse.com/json/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="ClickBench">
+    <meta property="og:url" content="https://benchmark.clickhouse.com/json/">
+    <meta property="og:title" content="JSONBench — JSON Analytics Database Benchmark">
+    <meta property="og:description" content="Compare native JSON support across analytical databases on up to one billion Bluesky events. Explore query timings, loading speed and storage use.">
+    <meta property="og:image" content="https://benchmark.clickhouse.com/social/json.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="JSONBench. Compare native JSON performance on up to a billion Bluesky events.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="JSONBench — JSON Analytics Database Benchmark">
+    <meta name="twitter:description" content="Compare native JSON support across analytical databases on up to one billion Bluesky events. Explore query timings, loading speed and storage use.">
+    <meta name="twitter:image" content="https://benchmark.clickhouse.com/social/json.png">
+    <meta name="twitter:image:alt" content="JSONBench. Compare native JSON performance on up to a billion Bluesky events.">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,6 +39,7 @@
 
     <style>
         :root {
+            color-scheme: light;
             --color: black;
             --title-color: black;
             --background-color: white;
@@ -50,6 +79,7 @@
         }
 
         [data-theme="dark"] {
+            color-scheme: dark;
             --color: #CCC;
             --title-color: white;
             --background-color: #04293A;
@@ -434,25 +464,27 @@
             left: 0.5rem;
         }
 
-        .nowrap {
-            text-wrap: none;
-        }
-
-        .themes {
+        #theme {
             float: right;
-            font-size: 200%;
+            margin-top: 1.4rem;
+            font: inherit;
+            width: 2rem;
+            height: 2rem;
+            padding: 0;
+            border: none;
+            background: none;
+            color: inherit;
             cursor: pointer;
+            user-select: none;
         }
 
-        #toggle-dark, #toggle-light {
-            padding-right: 0.5rem;
-            cursor: pointer;
+        #theme:focus-visible {
+            outline: 2px solid var(--link-color);
+            outline-offset: 2px;
         }
 
-        #toggle-dark:hover, #toggle-light:hover {
-            display: inline-block;
-            transform: translate(1px, 1px);
-            filter: brightness(125%);
+        [data-theme="light"] #toggle-light, [data-theme="dark"] #toggle-dark {
+            display: none;
         }
 
         #scale_hint {
@@ -477,7 +509,7 @@ const queries = [
 <body>
 
 <div class="header stick-left">
-    <span class="nowrap themes"><span id="toggle-dark">🌚</span><span id="toggle-light">🌞</span></span>
+    <button type="button" id="theme" title="Switch the color theme" aria-label="Switch the color theme"><span id="toggle-dark">🌘</span><span id="toggle-light">☀️</span></button>
     <div class="title-row">
         <h1>JSONBench — a Benchmark For Data Analytics On JSON</h1>
         <a class="github-stars" href="https://github.com/ClickHouse/ClickBench/" target="_blank" rel="noopener noreferrer" aria-label="Star ClickBench on GitHub" title="Star ClickBench on GitHub">
@@ -487,7 +519,7 @@ const queries = [
         </a>
     </div>
     <p class="description">The native JSON support of analytical databases, on a dataset of up to 1 billion JSON documents of Bluesky events.</p>
-    <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Methodology</a> | <a href="https://clickhouse.com/blog/json-bench-clickhouse-vs-mongodb-elasticsearch-duckdb-postgresql">Blog Post</a> | <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Reproduce and Validate the Results</a> | <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Add a New Database</a> | <a href="https://github.com/ClickHouse/ClickBench/issues">Report Mistake</a> | See also: <a href="https://benchmark.clickhouse.com/">ClickBench</a> | <a href="https://benchmark.clickhouse.com/hardware/">Hardware Benchmark</a> | <a href="https://benchmark.clickhouse.com/versions/">Versions Benchmark</a> | <a href="https://benchmark.clickhouse.com/playground/">🎈 Playground</a>
+    <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Methodology</a> | <a href="https://clickhouse.com/blog/json-bench-clickhouse-vs-mongodb-elasticsearch-duckdb-postgresql">Blog Post</a> | <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Reproduce and Validate the Results</a> | <a href="https://github.com/ClickHouse/ClickBench/tree/main/json">Add a New Database</a> | <a href="https://github.com/ClickHouse/ClickBench/issues">Report Mistake</a> | See also: <a href="https://benchmark.clickhouse.com/">ClickBench</a> | <a href="https://benchmark.clickhouse.com/hardware/">Hardware Benchmark</a> | <a href="https://benchmark.clickhouse.com/versions/">Versions Benchmark</a> | <a href="https://benchmark.clickhouse.com/timeseries/">Time Series Benchmark</a> | <a href="https://benchmark.clickhouse.com/playground/">🎈 Playground</a>
 </div>
 
 <table class="selectors-container stick-left">
@@ -601,23 +633,20 @@ let selectors = {
     "queries": queries.map(() => true),
 };
 
-let theme = 'light';
+if (!savedTheme) {
+    systemTheme.onchange = e => {
+        document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
+        render();
+    };
+}
 
-function setTheme(new_theme) {
-    theme = new_theme;
-    document.documentElement.setAttribute('data-theme', theme);
-    window.localStorage.setItem('theme', theme);
+document.getElementById('theme').addEventListener('click', () => {
+    systemTheme.onchange = null;
+    const theme = document.documentElement.dataset.theme == 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('theme', theme); } catch {}
     render();
-}
-
-document.getElementById('toggle-light').addEventListener('click', e => setTheme('light'));
-document.getElementById('toggle-dark').addEventListener('click', e => setTheme('dark'));
-
-let new_theme = window.localStorage.getItem('theme');
-if (new_theme && new_theme != theme) {
-    theme = new_theme;
-    document.documentElement.setAttribute('data-theme', theme);
-}
+});
 
 /// Generate selectors
 

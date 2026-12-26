@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Apply the theme before the stylesheets and dashboard scripts load.
+    {
+      let stored;
+      try { stored = localStorage.getItem("clockbench-theme"); } catch {}
+      const hash = new URLSearchParams(location.hash.slice(1));
+      document.documentElement.dataset.theme = hash.get("theme") === "light" || stored === "light" ? "light" : "dark";
+    }
+  </script>
+  <title>Time Series Database Benchmark for PromQL — ClickBench</title>
+  <meta name="description" content="Compare time series databases with the same PromQL queries. Explore cold and warm latency, ingestion speed, storage and query coverage by dataset size.">
+  <meta name="robots" content="max-image-preview:large">
+  <link rel="canonical" href="https://benchmark.clickhouse.com/timeseries/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ClickBench">
+  <meta property="og:url" content="https://benchmark.clickhouse.com/timeseries/">
+  <meta property="og:title" content="Time Series Database Benchmark for PromQL — ClickBench">
+  <meta property="og:description" content="Compare time series databases with the same PromQL queries. Explore cold and warm latency, ingestion speed, storage and query coverage by dataset size.">
+  <meta property="og:image" content="https://benchmark.clickhouse.com/social/timeseries.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Time series. Compare PromQL latency, ingestion and storage across databases.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Time Series Database Benchmark for PromQL — ClickBench">
+  <meta name="twitter:description" content="Compare time series databases with the same PromQL queries. Explore cold and warm latency, ingestion speed, storage and query coverage by dataset size.">
+  <meta name="twitter:image" content="https://benchmark.clickhouse.com/social/timeseries.png">
+  <meta name="twitter:image:alt" content="Time series. Compare PromQL latency, ingestion and storage across databases.">
+  <link rel="icon" type="image/png" href="https://benchmark.clickhouse.com/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-copy">
+      <h1>ClickBench — Time Series Database Benchmark</h1>
+      <p>
+        Each system loads the same dataset through its own write path, then
+        answers the same PromQL suite. Rank is the geometric mean of per-query
+        ratios: <code>(10&nbsp;ms + t) / (10&nbsp;ms + best)</code>. Missing
+        queries pay <code>2 * max(300s, that system's other times)</code>.
+        Lower is better. Scores are only comparable within one size profile.
+      </p>
+      <p class="header-links">
+        <a href="https://github.com/ClickHouse/ClickBench/blob/main/timeseries/WORKLOAD.md">Methodology</a> |
+        <a href="https://github.com/ClickHouse/ClickBench/blob/main/timeseries/RUNNING.md">Reproduce and Validate the Results</a> |
+        <a href="https://github.com/ClickHouse/ClickBench/blob/main/timeseries/ADDING_A_SYSTEM.md">Add a New System</a> |
+        <a href="https://github.com/ClickHouse/ClickBench/issues">Report Mistake</a> |
+        See also: <a href="https://benchmark.clickhouse.com/">ClickBench</a> |
+        <a href="https://benchmark.clickhouse.com/hardware/">Hardware Benchmark</a> |
+        <a href="https://benchmark.clickhouse.com/versions/">Versions Benchmark</a> |
+        <a href="https://benchmark.clickhouse.com/json/">JSON Benchmark</a> |
+        <a href="https://benchmark.clickhouse.com/playground/">🎈 Playground</a>
+      </p>
+    </div>
+    <button type="button" id="theme" title="Switch the color theme" aria-label="Switch the color theme"><span id="toggle-dark">🌘</span><span id="toggle-light">☀️</span></button>
+  </header>
+
+  <section class="controls" aria-label="Board filters">
+    <fieldset>
+      <legend>Size</legend>
+      <div id="size-pills" class="pills" role="radiogroup" aria-label="Size profile"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Metric</legend>
+      <div id="metric-pills" class="pills" role="radiogroup" aria-label="Metric"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Horizons</legend>
+      <div id="horizon-pills" class="pills"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Systems</legend>
+      <div id="system-pills" class="pills"></div>
+    </fieldset>
+  </section>
+
+  <p id="board-meta" class="meta"></p>
+  <p id="status" class="status" role="status"></p>
+
+  <section aria-labelledby="summary-heading">
+    <h2 id="summary-heading">Summary</h2>
+    <p class="bar-scale-hint">
+      Bar colors repeat the relative value at 1×, 10×, 100×, and 1000× scales.
+      Lower is better.
+    </p>
+    <div id="summary"></div>
+  </section>
+
+  <section aria-labelledby="heatmap-heading">
+    <h2 id="heatmap-heading">Per-query latency</h2>
+    <div id="heatmap" class="heatmap-wrap"></div>
+  </section>
+
+  <footer class="site-footer">
+    <p>
+      Cold is the first run after server start. Warm is the fastest later run.
+      Storage bytes use adapter-specific accounting; see
+      <a href="https://github.com/ClickHouse/ClickBench/blob/main/timeseries/RESULTS.md">RESULTS.md</a>
+      and each adapter README.
+      Result JSON files live under <code>&lt;adapter&gt;/results/&lt;size&gt;/</code> in the
+      <a href="https://github.com/ClickHouse/ClickBench/tree/main/timeseries">repository</a>.
+      The <a href="compare.html">run comparison view</a> accepts generated
+      comparison JSON through its URL.
+    </p>
+  </footer>
+  <script src="app.js?v=2"></script>
+</body>
+</html>

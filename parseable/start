@@ -6,15 +6,18 @@ if curl -sSf -u admin:admin 'http://localhost:8000/api/v1/about' >/dev/null 2>&1
     exit 0
 fi
 
-# Tune batch size by hardware (matches original).
+# Match DataFusion's default of one execution partition per logical CPU.
 CPU_COUNT=$(nproc)
-if [ "$CPU_COUNT" -ge 190 ]; then
-    export P_EXECUTION_BATCH_SIZE=75000
-elif [ "$CPU_COUNT" -ge 15 ]; then
-    export P_EXECUTION_BATCH_SIZE=40000
-else
-    export P_EXECUTION_BATCH_SIZE=1000000
-fi
+export P_DATAFUSION_TARGET_PARTITIONS="$CPU_COUNT"
+
+# Use the same bounded query pool and admission threshold for standard and
+# randomized benchmarks so both exercise the production memory safeguards.
+memory_total_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+export P_QUERY_MEMORY_LIMIT=$((memory_total_kib * 1024 * 3 / 4))
+export P_RESOURCE_CHECK_ENABLED=true
+export P_MEMORY_THRESHOLD=70
+export P_SQL_TIMEOUT=600
+
 export RUST_LOG=warn
 
 nohup ./parseable local-store > parseable.log 2>&1 &

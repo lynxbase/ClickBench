@@ -7,6 +7,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import result_checks
+
 
 EXPECTED_QUERIES = 43
 EXPECTED_RUNS = 3
@@ -151,17 +153,62 @@ def validate_result_matrix(path, data, active, problems):
                 )
 
 
+# The error messages of a timeseries result are the raw text of the backend,
+# which quotes PromQL and JSON. They are not checked; the pages of timeseries/
+# show them as the title of a cell only.
+TIMESERIES_ERRORS = re.compile(r"\$\.queries\[\d+\]\.(error|run_errors\[\d+\]\.error)")
+
+
+def validate_text(path, data, problems):
+    """The strings of a file are shown on the website, and the results that the
+    automation collects are merged without a review: they must be plain text,
+    with no markup, escape sequences or control characters (result_checks.py)."""
+    timeseries = path.parts[0] == "timeseries"
+    for where, text in result_checks.unsafe_strings(data):
+        if timeseries and TIMESERIES_ERRORS.fullmatch(where):
+            continue
+        add(problems, "error", path,
+            f"{where} has a character that is not allowed in a result: {result_checks.describe(text)}")
+
+
+def find_other_text_files(root, result_files):
+    """The files with text for the website that validate_file does not read:
+    the results of the other benchmarks (hardware, versions, gravitons, json,
+    timeseries; the results of the randomized one hold SQL and are not shown by
+    a page) and the templates of the systems."""
+    patterns = ["*/results/**/*.json", "json/*/results/**/*.json", "*/template.json", "json/*/template.json",
+                "timeseries/*/results/**/*.json"]
+    known = set(result_files)
+    files = set()
+    for pattern in patterns:
+        for path in root.glob(pattern):
+            relative_path = path.relative_to(root)
+            if relative_path.parts[0] != "random" and relative_path not in known:
+                files.add(relative_path)
+    return sorted(files)
+
+
+def validate_other_text_file(root, path, problems):
+    try:
+        data = result_checks.loads_strict((root / path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        add(problems, "error", path, f"invalid JSON: {exc}")
+        return
+    validate_text(path, data, problems)
+
+
 def validate_file(root, path, active, problems):
     try:
-        with (root / path).open(encoding="utf-8") as handle:
-            data = json.load(handle)
-    except json.JSONDecodeError as exc:
+        data = result_checks.loads_strict((root / path).read_text(encoding="utf-8"))
+    except ValueError as exc:
         add(problems, "error", path, f"invalid JSON: {exc}")
         return
 
     if not isinstance(data, dict):
         add(problems, "error", path, "top-level JSON value must be an object")
         return
+
+    validate_text(path, data, problems)
 
     if "error" in data:
         if not isinstance(data["error"], str) or not data["error"].strip():
@@ -172,7 +219,7 @@ def validate_file(root, path, active, problems):
     validate_result_matrix(path, data, active, problems)
 
 
-def validate_categories(root, files, problems):
+def validate_templates(root, files, problems):
     for system in sorted({path.parts[0] for path in files}):
         path = Path(system) / "template.json"
         try:
@@ -184,6 +231,9 @@ def validate_categories(root, files, problems):
         if data.get("category") not in CATEGORIES:
             add(problems, "error", path,
                 f"category must be one of {', '.join(sorted(CATEGORIES))}, got {data.get('category')!r}")
+        if data.get("query_time_includes_startup", "no") not in ("yes", "no"):
+            add(problems, "error", path,
+                f"query_time_includes_startup must be yes or no, got {data.get('query_time_includes_startup')!r}")
 
 
 def main():
@@ -200,7 +250,10 @@ def main():
     for path in files:
         validate_file(root, path, path in active_files, problems)
 
-    validate_categories(root, files, problems)
+    for path in find_other_text_files(root, files):
+        validate_other_text_file(root, path, problems)
+
+    validate_templates(root, files, problems)
 
     if args.base:
         validate_no_new_tags(root, Path(args.base).resolve(), problems)
